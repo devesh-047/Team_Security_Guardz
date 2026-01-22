@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Air-to-Art Sculptor</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="header">
+            <div class="logo">
+                <span class="logo-icon">✦</span>
+                <h1>Air-to-Art Sculptor</h1>
+            </div>
+            <p class="tagline">Motion Intent → Semantic Interpretation → Generative Art</p>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Left Panel: Status & Controls -->
+            <aside class="left-panel">
+                <!-- Motion Capture Status -->
+                <section class="panel status-panel">
+                    <h2 class="panel-title">
+                        <span class="icon">📡</span>
+                        Motion Capture Status
+                    </h2>
+                    <div class="status-indicator" id="status-indicator">
+                        <div class="status-dot waiting"></div>
+                        <span class="status-text">Waiting for motion data...</span>
+                    </div>
+                    <div class="status-details" id="status-details">
+                        <p>Connect your ESP8266 device or use demo mode below.</p>
+                    </div>
+                </section>
+
+                <!-- Demo Controls -->
+                <section class="panel demo-panel">
+                    <h2 class="panel-title">
+                        <span class="icon">🎮</span>
+                        Demo Mode
+                    </h2>
+                    <p class="panel-description">Test the system without hardware</p>
+                    <div class="demo-buttons">
+                        <button class="demo-btn" data-type="circular" title="Smooth circular motion">
+                            <span class="btn-icon">⭕</span>
+                            Circular
+                        </button>
+                        <button class="demo-btn" data-type="linear" title="Straight line motion">
+                            <span class="btn-icon">➡️</span>
+                            Linear
+                        </button>
+                        <button class="demo-btn" data-type="energetic" title="Fast, dynamic motion">
+                            <span class="btn-icon">⚡</span>
+                            Energetic
+                        </button>
+                        <button class="demo-btn" data-type="gentle" title="Subtle, minimal motion">
+                            <span class="btn-icon">🌊</span>
+                            Gentle
+                        </button>
+                        <button class="demo-btn" data-type="random" title="Chaotic random motion">
+                            <span class="btn-icon">🎲</span>
+                            Random
+                        </button>
+                    </div>
+                </section>
+
+                <!-- Motion Descriptors (Compact) -->
+                <section class="panel descriptors-panel collapsed" id="descriptors-panel">
+                    <h2 class="panel-title clickable" onclick="togglePanel('descriptors-panel')">
+                        <span class="icon">📊</span>
+                        Motion Analysis
+                        <span class="expand-icon">▼</span>
+                    </h2>
+                    <div class="panel-content">
+                        <div class="descriptors-grid" id="descriptors-grid">
+                            <!-- Populated by JavaScript -->
+                        </div>
+                    </div>
+                </section>
+            </aside>
+
+            <!-- Center: Generated Image -->
+            <section class="center-panel">
+                <div class="image-container" id="image-container">
+                    <div class="placeholder" id="image-placeholder">
+                        <div class="placeholder-content">
+                            <span class="placeholder-icon">🎨</span>
+                            <h3>Your Artwork Will Appear Here</h3>
+                            <p>Move through the air to create, or try a demo motion</p>
+                        </div>
+                    </div>
+                    <img id="generated-image" class="generated-image hidden" alt="Generated artwork">
+                </div>
+            </section>
+
+            <!-- Right Panel: AI Reasoning -->
+            <aside class="right-panel">
+                <!-- AI Interpretation -->
+                <section class="panel interpretation-panel">
+                    <h2 class="panel-title">
+                        <span class="icon">🧠</span>
+                        AI Interpretation
+                    </h2>
+                    <div class="interpretation-content" id="interpretation-content">
+                        <p class="interpretation-placeholder">
+                            The AI will explain what your motion expresses and how it interprets the intent behind your movement.
+                        </p>
+                    </div>
+                    <div class="confidence-meter" id="confidence-meter">
+                        <span class="confidence-label">Interpretation Confidence</span>
+                        <div class="confidence-bar">
+                            <div class="confidence-fill" id="confidence-fill" style="width: 0%"></div>
+                        </div>
+                        <span class="confidence-value" id="confidence-value">--</span>
+                    </div>
+                </section>
+
+                <!-- Art Prompt -->
+                <section class="panel prompt-panel">
+                    <h2 class="panel-title">
+                        <span class="icon">✨</span>
+                        Generated Art Prompt
+                    </h2>
+                    <div class="prompt-card" id="prompt-card">
+                        <code class="prompt-text" id="prompt-text">
+                            Awaiting motion interpretation...
+                        </code>
+                    </div>
+                </section>
+
+                <!-- AI Reasoning Chain (Expandable) -->
+                <section class="panel reasoning-panel collapsed" id="reasoning-panel">
+                    <h2 class="panel-title clickable" onclick="togglePanel('reasoning-panel')">
+                        <span class="icon">🔍</span>
+                        AI Reasoning Chain
+                        <span class="expand-icon">▼</span>
+                    </h2>
+                    <div class="panel-content">
+                        <pre class="reasoning-text" id="reasoning-text">
+                            Click to expand and see the AI's reasoning process...
+                        </pre>
+                    </div>
+                </section>
+            </aside>
+        </main>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <div class="footer-content">
+                <p class="philosophy">
+                    <strong>Philosophy:</strong> This is not gesture recognition. 
+                    Motion intent → semantic interpretation. 
+                    Same motion ≠ same output. Physics informs meaning. AI interprets, not classifies.
+                </p>
+                <div class="footer-meta">
+                    <span id="last-update">Last update: --</span>
+                    <span class="separator">|</span>
+                    <span id="device-id">Device: --</span>
+                </div>
+            </div>
+        </footer>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay hidden" id="loading-overlay">
+        <div class="loading-content">
+            <div class="loading-spinner"></div>
+            <p class="loading-text" id="loading-text">Processing motion...</p>
+            <div class="loading-stages">
+                <div class="stage" id="stage-physics">
+                    <span class="stage-icon">⏳</span>
+                    Physics Processing
+                </div>
+                <div class="stage" id="stage-interpretation">
+                    <span class="stage-icon">⏳</span>
+                    AI Interpretation
+                </div>
+                <div class="stage" id="stage-artwork">
+                    <span class="stage-icon">⏳</span>
+                    Artwork Generation
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
