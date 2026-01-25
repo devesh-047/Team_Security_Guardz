@@ -27,11 +27,11 @@
 // ==================== CONFIGURATION ====================
 
 // WiFi credentials - UPDATE THESE
-const char* WIFI_SSID = "YOUR_WIFI_SSID";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+const char* WIFI_SSID = "Galaxy A72 9AB3";
+const char* WIFI_PASSWORD = "12345678";
 
 // Backend server - UPDATE THIS
-const char* BACKEND_URL = "http://192.168.1.100:5000/upload_motion";
+const char* BACKEND_URL = "http://192.168.166.235:5000/upload_motion";
 
 // MPU6050 I2C address (default: 0x68, alternate: 0x69 if AD0 is HIGH)
 const uint8_t MPU6050_ADDR = 0x68;
@@ -84,6 +84,9 @@ struct IMUSample {
 IMUSample samples[EXPECTED_SAMPLES + 10];  // Small buffer margin
 int sampleCount = 0;
 
+// Flag to track if capture has been completed (one-shot mode)
+bool captureCompleted = false;
+
 // ==================== FUNCTION DECLARATIONS ====================
 
 void setupWiFi();
@@ -94,6 +97,7 @@ IMUSample readIMUSample();
 void captureMotion();
 bool sendToBackend();
 void indicateStatus(int pattern);
+void printCSV();
 
 // ==================== SETUP ====================
 
@@ -119,6 +123,19 @@ void setup() {
   
   Serial.println("[I2C] Initialized at 400kHz");
   
+  Serial.println("[I2C] Scanning for devices...");
+  byte deviceCount = 0;
+  for (byte addr = 1; addr < 127; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      Serial.printf("[I2C] Found device at 0x%02X\n", addr);
+      deviceCount++;
+    }
+  }
+  if (deviceCount == 0) {
+    Serial.println("[I2C] ERROR: No devices found! Check wiring.");
+  }
+  
   // Setup MPU6050
   setupMPU6050();
   
@@ -127,13 +144,21 @@ void setup() {
   
   Serial.println();
   Serial.println("[READY] System initialized");
-  Serial.println("[INFO] Capture will begin in 3 seconds...");
-  delay(3000);
+  Serial.println("[INFO] Starting 5-second capture immediately after reset...");
+  Serial.println("[INFO] Press RESET button to capture again.");
+  delay(1000);
 }
 
 // ==================== MAIN LOOP ====================
 
 void loop() {
+  // One-shot mode: only capture once after reset
+  if (captureCompleted) {
+    // Do nothing - waiting for reset button to be pressed
+    delay(1000);
+    return;
+  }
+  
   Serial.println();
   Serial.println("----------------------------------------");
   Serial.println("[CAPTURE] Starting 5-second motion capture");
@@ -149,6 +174,13 @@ void loop() {
   digitalWrite(LED_BUILTIN, HIGH);  // LED off
   
   Serial.printf("[CAPTURE] Complete. Collected %d samples\n", sampleCount);
+  
+  // Print data as CSV format to Serial
+  Serial.println();
+  Serial.println("[CSV] Printing captured data in CSV format...");
+  Serial.println("[CSV] Copy the data below (between START and END markers):");
+  Serial.println();
+  printCSV();
   
   // Send data to backend
   Serial.println("[UPLOAD] Sending to backend...");
@@ -175,9 +207,13 @@ void loop() {
     }
   }
   
-  // Wait before next capture
-  Serial.printf("[WAIT] Next capture in %lu seconds\n", INTER_CAPTURE_DELAY_MS / 1000);
-  delay(INTER_CAPTURE_DELAY_MS);
+  // Mark capture as completed - won't run again until reset
+  captureCompleted = true;
+  
+  Serial.println();
+  Serial.println("========================================");
+  Serial.println("[DONE] Capture complete. Press RESET to capture again.");
+  Serial.println("========================================");
 }
 
 // ==================== WIFI SETUP ====================
@@ -474,4 +510,40 @@ bool sendToBackend() {
   
   http.end();
   return false;
+}
+
+// ==================== CSV OUTPUT ====================
+
+/*
+ * Print captured samples in CSV format to Serial
+ * 
+ * Format: sample_number,ax,ay,az,gx,gy,gz
+ * 
+ * User can copy this from Serial Monitor and save as .csv file
+ */
+void printCSV() {
+  Serial.println("===== CSV START =====");
+  
+  // Print CSV header
+  Serial.println("sample,ax,ay,az,gx,gy,gz");
+  
+  // Print each sample as a CSV row
+  for (int i = 0; i < sampleCount; i++) {
+    Serial.printf("%d,%d,%d,%d,%d,%d,%d\n",
+      i + 1,
+      samples[i].ax,
+      samples[i].ay,
+      samples[i].az,
+      samples[i].gx,
+      samples[i].gy,
+      samples[i].gz
+    );
+    
+    // Yield periodically to prevent watchdog timeout
+    if (i % 20 == 0) yield();
+  }
+  
+  Serial.println("===== CSV END =====");
+  Serial.println();
+  Serial.printf("[CSV] Total rows: %d (plus header)\n", sampleCount);
 }

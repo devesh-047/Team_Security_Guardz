@@ -7,11 +7,19 @@ This module handles the complete motion processing pipeline:
 3. Physics-based motion reconstruction (acceleration → velocity → position)
 4. Motion feature extraction (continuous descriptors, not discrete labels)
 
+UPDATED: Now also integrates trajectory reconstruction for intent-aware
+drawing reconstruction and shape detection.
+
 ENGINEERING PHILOSOPHY:
 - Motion → geometry → descriptors → language → art
-- This is NOT gesture recognition
+- This is NOT gesture recognition (but we CAN detect shapes now)
 - Same motion may produce different interpretations
 - Ambiguity is embraced, never hidden
+- Shape detection is DETERMINISTIC and EXPLAINABLE
+
+DUAL PIPELINE:
+1. Motion Semantics (ORIGINAL): curvature, smoothness, energy, etc.
+2. Intent-Aware Drawing (NEW): trajectory reconstruction + shape detection
 """
 
 import numpy as np
@@ -20,6 +28,11 @@ from scipy.signal import butter, filtfilt
 from dataclasses import dataclass, field
 from typing import List, Tuple, Optional
 import math
+
+# Import new trajectory and shape detection modules
+from trajectory import TrajectoryReconstructor, TrajectoryResult, trajectory_to_dict
+from shape_detector import ShapeDetector, ShapeDetectionResult, shape_result_to_dict
+from arbitration import Arbitrator, ArbitrationResult, OutputMode, arbitration_to_dict
 
 
 @dataclass
@@ -88,6 +101,11 @@ class MotionProcessor:
     2. Multi-stage noise filtering
     3. Physics-based integration
     4. Feature extraction
+    
+    UPDATED: Now also runs the intent-aware drawing pipeline:
+    5. Advanced trajectory reconstruction
+    6. Geometric shape detection
+    7. Output mode arbitration
     """
     
     def __init__(self):
@@ -126,6 +144,11 @@ class MotionProcessor:
         # Energy burst threshold (relative to mean)
         self.energy_burst_ratio = 2.5
         
+        # === NEW: Intent-aware drawing components ===
+        self.trajectory_reconstructor = TrajectoryReconstructor()
+        self.shape_detector = ShapeDetector()
+        self.arbitrator = Arbitrator()
+        
     def process(self, payload: dict) -> Tuple[MotionDescriptors, np.ndarray]:
         """
         Main processing entry point.
@@ -135,6 +158,9 @@ class MotionProcessor:
             
         Returns:
             Tuple of (MotionDescriptors, reconstructed_path)
+            
+        NOTE: This preserves the original API. For extended results including
+        shape detection, use process_with_shape_detection() instead.
         """
         # Extract configuration from payload
         config = payload.get('config', {})
@@ -162,6 +188,90 @@ class MotionProcessor:
         descriptors = self._extract_descriptors(positions, accel_filtered, dt)
         
         return descriptors, positions
+    
+    def process_with_shape_detection(self, payload: dict) -> dict:
+        """
+        Extended processing entry point with shape detection.
+        
+        This runs BOTH pipelines:
+        1. Original motion semantics (preserved completely)
+        2. Intent-aware drawing reconstruction (NEW)
+        
+        Args:
+            payload: Raw IMU data from ESP8266
+            
+        Returns:
+            Dictionary containing:
+            - descriptors: MotionDescriptors (original)
+            - positions: Basic reconstructed path (original)
+            - trajectory: TrajectoryResult (NEW)
+            - shape_detection: ShapeDetectionResult (NEW)
+            - arbitration: ArbitrationResult (NEW)
+        """
+        # === ORIGINAL PIPELINE (PRESERVED) ===
+        descriptors, positions = self.process(payload)
+        
+        # === NEW: INTENT-AWARE DRAWING PIPELINE ===
+        
+        # Extract filtered acceleration for trajectory reconstruction
+        config = payload.get('config', {})
+        self.accel_sensitivity = config.get('accel_sensitivity', 16384.0)
+        self.gyro_sensitivity = config.get('gyro_sensitivity', 131.0)
+        
+        sample_rate = payload.get('sample_rate_hz', 20)
+        dt = 1.0 / sample_rate
+        
+        samples = payload.get('samples', [])
+        
+        if len(samples) < 10:
+            # Insufficient data
+            trajectory = TrajectoryResult()
+            shape_result = ShapeDetectionResult()
+            shape_result.failure_reason = "Insufficient samples for analysis"
+            arbitration = ArbitrationResult()
+            arbitration.mode = OutputMode.NO_MOTION
+            arbitration.decision_reasoning = "Insufficient motion data"
+        else:
+            # Get filtered acceleration
+            accel, _ = self._convert_to_physical_units(samples)
+            accel_filtered = self._filter_noise(accel, dt)
+            
+            # Step 1: Advanced trajectory reconstruction
+            trajectory = self.trajectory_reconstructor.reconstruct(
+                accel_filtered, dt,
+                apply_zupt=True,
+                apply_closure_correction=True,
+                apply_planar_fitting=True
+            )
+            
+            # Step 2: Shape detection on reconstructed trajectory
+            shape_result = self.shape_detector.detect(
+                positions_2d=trajectory.positions_2d,
+                positions_3d=trajectory.positions_3d,
+                is_planar=trajectory.is_planar,
+                planarity_score=trajectory.planarity_score,
+                is_closed=trajectory.is_closed,
+                closure_error_normalized=trajectory.closure_error_normalized,
+                total_length=trajectory.total_length
+            )
+            
+            # Step 3: Arbitrate output mode
+            arbitration = self.arbitrator.arbitrate(
+                shape_result=shape_result,
+                motion_confidence=descriptors.motion_confidence,
+                path_length=trajectory.total_length,
+                positions_2d=trajectory.positions_2d if trajectory.is_planar else None,
+                positions_3d=trajectory.positions_3d,
+                is_planar=trajectory.is_planar
+            )
+        
+        return {
+            'descriptors': descriptors,
+            'positions': positions,
+            'trajectory': trajectory,
+            'shape_detection': shape_result,
+            'arbitration': arbitration
+        }
     
     def _convert_to_physical_units(self, samples: List[dict]) -> Tuple[np.ndarray, np.ndarray]:
         """
@@ -654,3 +764,29 @@ def format_descriptors_for_debug(desc: MotionDescriptors) -> dict:
             'motion_confidence': round(desc.motion_confidence, 4),
         }
     }
+
+
+def format_extended_results(results: dict) -> dict:
+    """
+    Format extended processing results for JSON serialization.
+    
+    Handles the output from process_with_shape_detection().
+    """
+    output = {
+        'motion_descriptors': format_descriptors_for_debug(results['descriptors']),
+        'positions': results['positions'].tolist() if hasattr(results['positions'], 'tolist') else results['positions'],
+    }
+    
+    # Add trajectory reconstruction results
+    if 'trajectory' in results:
+        output['trajectory'] = trajectory_to_dict(results['trajectory'])
+    
+    # Add shape detection results
+    if 'shape_detection' in results:
+        output['shape_detection'] = shape_result_to_dict(results['shape_detection'])
+    
+    # Add arbitration results
+    if 'arbitration' in results:
+        output['arbitration'] = arbitration_to_dict(results['arbitration'])
+    
+    return output

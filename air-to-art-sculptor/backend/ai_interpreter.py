@@ -5,18 +5,34 @@ This module converts motion descriptors into:
 1. Natural language interpretation (Gemini-style)
 2. Art generation prompts (Nano Banana-style)
 
+UPDATED: Now supports shape-aware interpretation mode.
+
 ENGINEERING PHILOSOPHY:
 - Motion intent interpretation, NOT gesture recognition
 - Descriptors → Language → Art
 - Same motion may produce different outputs (randomness embraced)
 - Ambiguity generates abstract art, never failure
 - AI reasoning must be transparent and explainable
+
+SHAPE-AWARE MODE (NEW):
+When a shape is detected, the interpreter:
+- Does NOT classify or name the shape (that's done by shape_detector)
+- DOES describe emotional/artistic qualities of drawing that shape
+- MAY explain why partial shapes weren't fully recognized
+- MAY suggest stylistic embellishments for detected shapes
+
+LLM USAGE RULES (STRICT):
+- ❌ MUST NOT classify shapes
+- ✅ MAY describe emotions, intent, ambiguity
+- ✅ MAY explain why a shape failed detection
+- ✅ MAY stylize already-detected shapes
 """
 
 import random
 from dataclasses import dataclass
 from typing import Optional, Tuple
 from motion_processor import MotionDescriptors
+from arbitration import ArbitrationResult, OutputMode
 
 
 @dataclass
@@ -48,6 +64,10 @@ class AIInterpreter:
     - Interpretation is metaphorical, not literal
     - Creativity takes precedence over accuracy
     - Ambiguity is a feature, not a bug
+    
+    UPDATED: Now supports shape-aware interpretation via interpret_with_shape().
+    When shapes are detected, interpretation focuses on artistic qualities
+    rather than shape classification (which is handled deterministically).
     """
     
     # System prompt for the AI reasoning process
@@ -75,6 +95,18 @@ OUTPUT FORMAT:
 }
 
 The art_prompt should be suitable for image generation models - rich, evocative, and visual."""
+
+    # System prompt for shape-aware mode (NEW)
+    SHAPE_AWARE_PROMPT = """You are assisting with artistic interpretation of detected shapes.
+
+CRITICAL RULES:
+1. The shape has ALREADY BEEN DETECTED by geometric algorithms
+2. You must NOT classify or name the shape yourself
+3. You MAY describe the emotional quality of drawing this shape
+4. You MAY suggest artistic embellishments or stylizations
+5. For partial shapes, you MAY explain the artistic value of imperfection
+
+Your role is to add ARTISTIC MEANING to shapes, not to identify them."""
 
     def __init__(self):
         # Vocabulary pools for language generation
@@ -549,6 +581,299 @@ The art_prompt should be suitable for image generation models - rich, evocative,
         ])
         
         return result, reasoning
+    
+    # ==================== SHAPE-AWARE INTERPRETATION (NEW) ====================
+    
+    def interpret_with_shape(self, 
+                             descriptors: MotionDescriptors,
+                             arbitration: ArbitrationResult) -> AIInterpretation:
+        """
+        Shape-aware interpretation that respects arbitration decisions.
+        
+        This method:
+        1. For SHAPE_DETECTED: Adds artistic meaning to detected shapes
+        2. For PARTIAL_SHAPE: Describes the attempted shape and its beauty
+        3. For ABSTRACT_ART: Uses the original abstract pipeline
+        4. For NO_MOTION: Generates minimal/contemplative output
+        
+        CRITICAL: LLM guidance from arbitration is followed strictly.
+        The interpreter NEVER classifies shapes - that's done geometrically.
+        """
+        result = AIInterpretation()
+        result.confidence = descriptors.motion_confidence
+        
+        # Route based on arbitration mode
+        if arbitration.mode == OutputMode.NO_MOTION:
+            return self._interpret_no_motion(descriptors, arbitration)
+        
+        elif arbitration.mode == OutputMode.SHAPE_DETECTED:
+            return self._interpret_detected_shape(descriptors, arbitration)
+        
+        elif arbitration.mode == OutputMode.PARTIAL_SHAPE:
+            return self._interpret_partial_shape(descriptors, arbitration)
+        
+        else:  # ABSTRACT_ART
+            # Use original abstract interpretation, but include arbitration context
+            return self._interpret_abstract_with_context(descriptors, arbitration)
+    
+    def _interpret_no_motion(self, 
+                             descriptors: MotionDescriptors,
+                             arbitration: ArbitrationResult) -> AIInterpretation:
+        """Generate interpretation for no/minimal motion."""
+        result = AIInterpretation()
+        result.confidence = descriptors.motion_confidence
+        result.is_abstract = True
+        
+        stillness_interpretations = [
+            "In the stillness, there is presence. The absence of motion speaks to "
+            "potential energy held in suspension, a breath before action.",
+            
+            "The gesture exists at the threshold of perception - a meditation on "
+            "the space between intention and expression.",
+            
+            "Minimal movement carries maximal meaning when we listen carefully. "
+            "This is the art of restraint, of choosing not to move.",
+            
+            "Like the pause between musical notes, this stillness defines the rhythm "
+            "of expression as much as motion ever could.",
+            
+            "The quietest gestures often hold the deepest meaning. In this moment "
+            "of near-stillness, we find contemplation made visible."
+        ]
+        
+        result.interpretation = random.choice(stillness_interpretations)
+        
+        # Minimal, contemplative art prompt
+        colors = random.sample(self.neutral_colors, 2)
+        result.art_prompt = (
+            "minimalist contemplative artwork, vast negative space, "
+            f"subtle gradient of {colors[0]} to {colors[1]}, "
+            "single subtle mark suggesting presence, "
+            "meditative atmosphere, zen-like simplicity, "
+            "museum quality fine art, peaceful and restrained"
+        )
+        
+        result.reasoning_chain = "\n".join([
+            "NO MOTION MODE:",
+            f"  • Motion confidence: {descriptors.motion_confidence:.2f}",
+            "  • Generating contemplative/minimal interpretation",
+            "",
+            "ARBITRATION GUIDANCE:",
+            f"  {arbitration.llm_guidance[:200]}..."
+        ])
+        
+        return result
+    
+    def _interpret_detected_shape(self,
+                                   descriptors: MotionDescriptors,
+                                   arbitration: ArbitrationResult) -> AIInterpretation:
+        """
+        Generate interpretation for a clearly detected shape.
+        
+        CRITICAL: We do NOT classify the shape here - it's already detected.
+        We describe the ARTISTIC and EMOTIONAL qualities of drawing this shape.
+        """
+        result = AIInterpretation()
+        result.confidence = arbitration.shape_confidence
+        result.is_abstract = False
+        
+        shape_type = arbitration.detected_shape or "form"
+        
+        # Shape-specific artistic interpretations (without naming the shape in output)
+        shape_qualities = {
+            "circle": {
+                "qualities": ["wholeness", "continuity", "cycles", "unity", "meditation"],
+                "visual": ["flowing continuous line", "unified form", "cyclical energy"],
+                "emotion": "peace"
+            },
+            "ellipse": {
+                "qualities": ["orbit", "embrace", "elongated wholeness", "planetary motion"],
+                "visual": ["stretched circle", "orbital path", "elliptical flow"],
+                "emotion": "contemplation"
+            },
+            "square": {
+                "qualities": ["stability", "order", "foundation", "balance", "structure"],
+                "visual": ["four equal sides", "perfect corners", "grounded form"],
+                "emotion": "determination"
+            },
+            "rectangle": {
+                "qualities": ["proportion", "ratio", "frames", "boundaries", "windows"],
+                "visual": ["proportional sides", "rectangular frame", "bounded space"],
+                "emotion": "determination"
+            },
+            "triangle": {
+                "qualities": ["direction", "ascension", "trinity", "dynamic tension"],
+                "visual": ["three-pointed form", "triangular energy", "directional thrust"],
+                "emotion": "determination"
+            },
+            "line": {
+                "qualities": ["direction", "purpose", "journey", "connection", "division"],
+                "visual": ["linear path", "directed stroke", "connecting mark"],
+                "emotion": "determination"
+            }
+        }
+        
+        # Get shape-specific or default qualities
+        sq = shape_qualities.get(shape_type, {
+            "qualities": ["intentionality", "form", "structure", "purpose"],
+            "visual": ["defined form", "intentional stroke", "geometric expression"],
+            "emotion": "transformation"
+        })
+        
+        quality_1, quality_2 = random.sample(sq["qualities"], 2)
+        visual = random.choice(sq["visual"])
+        
+        # Build interpretation without explicitly naming the shape
+        interpretations = [
+            f"The motion traces a form with clear intention - there is {quality_1} in its "
+            f"execution and {quality_2} in its meaning. The hand knew what it wanted to create.",
+            
+            f"A deliberate gesture emerges, speaking of {quality_1} and {quality_2}. "
+            f"The precision reveals focused intent, a mind directing hand with purpose.",
+            
+            f"In this {visual}, we see {quality_1} made manifest. "
+            f"The clarity of execution suggests a vision clearly held and faithfully rendered.",
+            
+            f"The gesture expresses {quality_1} through {quality_2} - a form that speaks "
+            "of intentionality and presence. This was not accidental art."
+        ]
+        
+        result.interpretation = random.choice(interpretations)
+        
+        # Art prompt that enhances the detected shape artistically
+        style = random.choice(["geometric abstraction", "minimalist", "modern", "constructivist"])
+        emotion = sq.get("emotion", "transformation")
+        
+        if descriptors.kinetic_energy_total > 0.3:
+            colors = random.sample(self.warm_colors, 2)
+            energy_mod = "dynamic energetic"
+        else:
+            colors = random.sample(self.cool_colors, 2)
+            energy_mod = "serene contemplative"
+        
+        result.art_prompt = (
+            f"{style} artwork featuring {visual}, "
+            f"{energy_mod} composition, "
+            f"palette of {colors[0]} and {colors[1]}, "
+            "clean precise lines with artistic embellishment, "
+            "professional quality, museum-worthy presentation, "
+            f"expressing {quality_1} and {quality_2}"
+        )
+        
+        result.reasoning_chain = "\n".join([
+            "SHAPE DETECTED MODE:",
+            f"  • Shape: {shape_type} (detected geometrically)",
+            f"  • Confidence: {arbitration.shape_confidence:.2%}",
+            "",
+            "INTERPRETATION APPROACH:",
+            "  • Shape classification handled by geometric algorithms",
+            "  • AI provides artistic/emotional interpretation only",
+            f"  • Qualities emphasized: {quality_1}, {quality_2}",
+            "",
+            "LLM RESTRICTIONS FOLLOWED:",
+            f"  {arbitration.llm_restrictions[:150]}..."
+        ])
+        
+        return result
+    
+    def _interpret_partial_shape(self,
+                                  descriptors: MotionDescriptors,
+                                  arbitration: ArbitrationResult) -> AIInterpretation:
+        """
+        Generate interpretation for a partially-matched shape.
+        
+        The shape wasn't clearly detected, but there's something there.
+        We describe the attempt and find beauty in imperfection.
+        """
+        result = AIInterpretation()
+        result.confidence = arbitration.shape_confidence
+        result.is_abstract = False  # We have something to show
+        
+        attempted = arbitration.attempted_shape or "form"
+        issues = arbitration.partial_match_info or "uncertain execution"
+        
+        # Interpretations that embrace imperfection
+        imperfection_beauty = [
+            f"The gesture reaches toward form but finds its own path. "
+            f"In its deviation from perfect geometry, there's authentic human expression - "
+            f"the hand's natural waver, the mind's shifting intention.",
+            
+            f"An attempted shape emerges, though not quite realized. "
+            f"But perfection is not the goal here - the beauty lies in the attempt, "
+            f"in the space between intention and execution.",
+            
+            f"The motion suggests structure without demanding it. "
+            f"Like a sketch before a painting, it captures the essence of intent "
+            f"while allowing for spontaneous deviation.",
+            
+            f"There is something almost-formed here - a shape glimpsed through motion's haze. "
+            f"The imprecision speaks to process over product, journey over destination.",
+            
+            f"The gesture hovers between geometric clarity and organic flow. "
+            f"In this liminal space, we find unique expression - neither purely abstract "
+            f"nor rigidly defined, but beautifully in-between."
+        ]
+        
+        result.interpretation = random.choice(imperfection_beauty)
+        
+        # Art prompt that shows the attempted shape with artistic interpretation
+        style = random.choice(["gestural", "expressionist", "sketch-like", "organic"])
+        colors = random.sample(self.neutral_colors + self.cool_colors, 2)
+        
+        result.art_prompt = (
+            f"{style} artwork capturing attempted form, "
+            "balance of intention and spontaneity, "
+            f"soft palette of {colors[0]} and {colors[1]}, "
+            "visible brushwork suggesting process, "
+            "imperfect geometry with organic flow, "
+            "artistic value in the imprecise, "
+            "thoughtful composition celebrating attempt over achievement"
+        )
+        
+        result.reasoning_chain = "\n".join([
+            "PARTIAL SHAPE MODE:",
+            f"  • Attempted shape: {attempted}",
+            f"  • Confidence: {arbitration.shape_confidence:.2%}",
+            f"  • Issues: {issues[:100]}...",
+            "",
+            "INTERPRETATION APPROACH:",
+            "  • Embracing imperfection as artistic feature",
+            "  • Not forcing shape classification",
+            "  • Finding beauty in the attempt",
+            "",
+            "LLM GUIDANCE FOLLOWED:",
+            f"  {arbitration.llm_guidance[:150]}..."
+        ])
+        
+        return result
+    
+    def _interpret_abstract_with_context(self,
+                                          descriptors: MotionDescriptors,
+                                          arbitration: ArbitrationResult) -> AIInterpretation:
+        """
+        Abstract interpretation with shape detection context.
+        
+        Uses the original abstract pipeline but acknowledges that
+        shape detection was attempted and yielded no clear result.
+        """
+        # Use original abstract interpretation
+        if descriptors.motion_confidence < 0.3:
+            result, reasoning = self._generate_abstract_interpretation(descriptors)
+        else:
+            result = self.interpret(descriptors)
+        
+        # Add context about shape detection attempt
+        result.reasoning_chain += "\n\n" + "\n".join([
+            "SHAPE DETECTION CONTEXT:",
+            f"  • Mode: {arbitration.mode.value}",
+            f"  • Decision: {arbitration.decision_reasoning[:100]}...",
+            "",
+            "NO SHAPE DETECTED:",
+            "  • Proceeding with semantic motion interpretation",
+            "  • Abstract art mode engaged"
+        ])
+        
+        return result
 
 
 def interpretation_to_dict(interp: AIInterpretation) -> dict:

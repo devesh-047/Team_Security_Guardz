@@ -24,21 +24,27 @@ from flask_cors import CORS
 import numpy as np
 
 def to_serializable(val):
+    """Recursively convert numpy types to native Python types for JSON serialization."""
     if isinstance(val, np.integer):
         return int(val)
     elif isinstance(val, np.floating):
         return float(val)
     elif isinstance(val, np.ndarray):
         return val.tolist()
+    elif isinstance(val, np.bool_):
+        return bool(val)
     elif isinstance(val, dict):
         return {k: to_serializable(v) for k, v in val.items()}
-    elif isinstance(val, list):
+    elif isinstance(val, (list, tuple)):
         return [to_serializable(v) for v in val]
     else:
         return val
 
-from motion_processor import MotionProcessor, format_descriptors_for_debug
+from motion_processor import MotionProcessor, format_descriptors_for_debug, format_extended_results
 from ai_interpreter import AIInterpreter, interpretation_to_dict
+from arbitration import OutputMode, arbitration_to_dict
+from trajectory import trajectory_to_dict
+from shape_detector import shape_result_to_dict
 
 # ==================== CONFIGURATION ====================
 
@@ -147,29 +153,70 @@ def upload_motion():
         
         logger.info("Starting motion processing pipeline...")
         
-        # Step 1: Process motion data
-        logger.info("  [1/4] Processing motion physics...")
-        descriptors, positions = motion_processor.process(payload)
+        # Step 1: Process motion data with shape detection (NEW EXTENDED PIPELINE)
+        logger.info("  [1/5] Processing motion physics with shape detection...")
+        
+        # Use extended pipeline that includes shape detection
+        extended_results = motion_processor.process_with_shape_detection(payload)
+        
+        descriptors = extended_results['descriptors']
+        positions = extended_results['positions']
+        trajectory = extended_results['trajectory']
+        shape_detection = extended_results['shape_detection']
+        arbitration = extended_results['arbitration']
+        
         descriptors_dict = format_descriptors_for_debug(descriptors)
         
         logger.info(f"  → Motion confidence: {descriptors.motion_confidence:.2f}")
         logger.info(f"  → Dimensionality: {descriptors.dimensionality:.2f}")
         logger.info(f"  → Smoothness: {descriptors.smoothness_score:.2f}")
         
-        # Step 2: Generate AI interpretation
-        logger.info("  [2/4] Generating AI interpretation...")
-        interpretation = ai_interpreter.interpret(descriptors)
+        # Log shape detection results
+        logger.info(f"  [2/5] Shape detection results:")
+        logger.info(f"  → Shape detected: {shape_detection.detected}")
+        if shape_detection.detected and shape_detection.shape:
+            logger.info(f"  → Shape type: {shape_detection.shape.shape_type}")
+            logger.info(f"  → Shape confidence: {shape_detection.shape.confidence:.2f}")
+        else:
+            logger.info(f"  → Failure reason: {shape_detection.failure_reason[:100] if shape_detection.failure_reason else 'N/A'}")
+        
+        # Log arbitration decision
+        logger.info(f"  [3/5] Arbitration decision:")
+        logger.info(f"  → Output mode: {arbitration.mode.value}")
+        logger.info(f"  → Decision: {arbitration.decision_reasoning[:100]}...")
+        
+        # Step 2: Generate AI interpretation (shape-aware if applicable)
+        logger.info("  [4/5] Generating AI interpretation...")
+        
+        # Use shape-aware interpretation
+        interpretation = ai_interpreter.interpret_with_shape(descriptors, arbitration)
         interpretation_dict = interpretation_to_dict(interpretation)
         
         logger.info(f"  → Abstract mode: {interpretation.is_abstract}")
         logger.info(f"  → Interpretation preview: {interpretation.interpretation[:100]}...")
         
         # Step 3: Generate artwork
-        logger.info("  [3/4] Generating artwork...")
+        logger.info("  [5/5] Generating artwork...")
         image_data = generate_artwork(interpretation.art_prompt)
         
         # Step 4: Prepare response
-        logger.info("  [4/4] Preparing response...")
+        logger.info("  Preparing response...")
+        
+        # CRITICAL: Only include reconstructed path if render_path is True
+        # This prevents phantom rendering
+        reconstructed_path_data = {
+            "is_planar": trajectory.is_planar,
+            "path_2d": [],
+            "path_3d": [],
+            "render_path": arbitration.render_path
+        }
+        
+        # Only populate paths if we should actually render
+        if arbitration.render_path and arbitration.mode.value != 'no_motion':
+            if len(trajectory.positions_2d) > 0:
+                reconstructed_path_data["path_2d"] = trajectory.positions_2d.tolist()
+            if len(trajectory.positions_3d) > 0:
+                reconstructed_path_data["path_3d"] = trajectory.positions_3d.tolist()
         
         result = {
             "status": "success",
@@ -178,7 +225,15 @@ def upload_motion():
             "motion_descriptors": descriptors_dict,
             "ai_interpretation": interpretation_dict,
             "generated_image": image_data,
-            "path_data": positions.tolist() if positions is not None else []
+            "path_data": positions.tolist() if positions is not None and arbitration.render_path else [],
+            
+            # NEW: Shape detection and arbitration results
+            "shape_detection": shape_result_to_dict(shape_detection),
+            "arbitration": arbitration_to_dict(arbitration),
+            "trajectory": trajectory_to_dict(trajectory),
+            
+            # Include reconstructed path for rendering ONLY if applicable
+            "reconstructed_path": reconstructed_path_data
         }
         
         # Store for frontend polling
@@ -186,7 +241,8 @@ def upload_motion():
         
         logger.info("Pipeline complete!")
         
-        return jsonify(result)
+        # Convert all numpy types to native Python types before JSON serialization
+        return jsonify(to_serializable(result))
         
     except Exception as e:
         logger.error(f"Error processing motion: {str(e)}", exc_info=True)
@@ -259,16 +315,39 @@ def demo_motion():
     try:
         logger.info(f"Processing demo motion: {motion_type}")
         
-        # Process motion
-        descriptors, positions = motion_processor.process(payload)
+        # Process motion with shape detection
+        extended_results = motion_processor.process_with_shape_detection(payload)
+        
+        descriptors = extended_results['descriptors']
+        positions = extended_results['positions']
+        trajectory = extended_results['trajectory']
+        shape_detection = extended_results['shape_detection']
+        arbitration = extended_results['arbitration']
+        
         descriptors_dict = format_descriptors_for_debug(descriptors)
         
-        # Generate interpretation
-        interpretation = ai_interpreter.interpret(descriptors)
+        # Generate shape-aware interpretation
+        interpretation = ai_interpreter.interpret_with_shape(descriptors, arbitration)
         interpretation_dict = interpretation_to_dict(interpretation)
         
         # Generate artwork
         image_data = generate_artwork(interpretation.art_prompt)
+        
+        # CRITICAL: Only include reconstructed path if render_path is True
+        # This prevents phantom rendering
+        reconstructed_path_data = {
+            "is_planar": trajectory.is_planar,
+            "path_2d": [],
+            "path_3d": [],
+            "render_path": arbitration.render_path
+        }
+        
+        # Only populate paths if we should actually render
+        if arbitration.render_path and arbitration.mode.value != 'no_motion':
+            if len(trajectory.positions_2d) > 0:
+                reconstructed_path_data["path_2d"] = trajectory.positions_2d.tolist()
+            if len(trajectory.positions_3d) > 0:
+                reconstructed_path_data["path_3d"] = trajectory.positions_3d.tolist()
         
         result = {
             "status": "success",
@@ -278,7 +357,15 @@ def demo_motion():
             "motion_descriptors": descriptors_dict,
             "ai_interpretation": interpretation_dict,
             "generated_image": image_data,
-            "path_data": positions.tolist() if positions is not None else []
+            "path_data": positions.tolist() if positions is not None and arbitration.render_path else [],
+            
+            # Shape detection results
+            "shape_detection": shape_result_to_dict(shape_detection),
+            "arbitration": arbitration_to_dict(arbitration),
+            "trajectory": trajectory_to_dict(trajectory),
+            
+            # Reconstructed path for rendering ONLY if applicable
+            "reconstructed_path": reconstructed_path_data
         }
         
         latest_result = result
@@ -449,6 +536,12 @@ def generate_demo_samples(motion_type: str) -> list:
     - random: Random chaotic motion
     - gentle: Subtle, minimal motion
     - energetic: Fast, dynamic motion
+    
+    NEW Shape Types (for testing shape detection):
+    - square: Draw a square in the air
+    - triangle: Draw a triangle in the air
+    - rectangle: Draw a rectangle in the air
+    - noisy_square: Draw a noisy/incomplete square (should fail detection)
     """
     import numpy as np
     
@@ -483,6 +576,156 @@ def generate_demo_samples(motion_type: str) -> list:
             gz = int(omega * 131 + np.random.randn() * noise_level * 0.5)  # Constant rotation
             
             samples.append({"ax": ax, "ay": ay, "az": az, "gx": gx, "gy": gy, "gz": gz})
+    
+    elif motion_type == 'square':
+        # Draw a square in the XY plane
+        # 4 edges with sharp corners between them
+        edge_samples = n_samples // 4  # 25 samples per edge
+        accel_magnitude = 0.3 * 16384  # 0.3g
+        
+        for edge in range(4):
+            for i in range(edge_samples):
+                t = i / edge_samples
+                
+                # Trapezoidal velocity profile: accelerate, coast, decelerate
+                if t < 0.2:
+                    # Accelerating
+                    accel = accel_magnitude
+                elif t > 0.8:
+                    # Decelerating
+                    accel = -accel_magnitude
+                else:
+                    # Coasting (near zero accel)
+                    accel = 0
+                
+                # Direction based on edge
+                if edge == 0:  # Right (+X)
+                    ax, ay = accel, 0
+                elif edge == 1:  # Up (+Y)
+                    ax, ay = 0, accel
+                elif edge == 2:  # Left (-X)
+                    ax, ay = -accel, 0
+                else:  # Down (-Y)
+                    ax, ay = 0, -accel
+                
+                ax = int(ax + np.random.randn() * noise_level * 0.5)
+                ay = int(ay + np.random.randn() * noise_level * 0.5)
+                az = int(gravity_z + np.random.randn() * noise_level * 0.5)
+                
+                gx = int(np.random.randn() * noise_level * 0.3)
+                gy = int(np.random.randn() * noise_level * 0.3)
+                gz = int(np.random.randn() * noise_level * 0.3)
+                
+                samples.append({"ax": ax, "ay": ay, "az": az, "gx": gx, "gy": gy, "gz": gz})
+    
+    elif motion_type == 'triangle':
+        # Draw a triangle in the XY plane
+        # 3 edges with sharp corners
+        edge_samples = n_samples // 3  # ~33 samples per edge
+        accel_magnitude = 0.3 * 16384
+        
+        # Triangle directions (equilateral)
+        angles = [0, 2*np.pi/3, 4*np.pi/3]  # 0°, 120°, 240°
+        
+        for edge in range(3):
+            angle = angles[edge]
+            for i in range(edge_samples):
+                t = i / edge_samples
+                
+                # Trapezoidal profile
+                if t < 0.2:
+                    accel = accel_magnitude
+                elif t > 0.8:
+                    accel = -accel_magnitude
+                else:
+                    accel = 0
+                
+                ax = int(accel * np.cos(angle) + np.random.randn() * noise_level * 0.5)
+                ay = int(accel * np.sin(angle) + np.random.randn() * noise_level * 0.5)
+                az = int(gravity_z + np.random.randn() * noise_level * 0.5)
+                
+                gx = int(np.random.randn() * noise_level * 0.3)
+                gy = int(np.random.randn() * noise_level * 0.3)
+                gz = int(np.random.randn() * noise_level * 0.3)
+                
+                samples.append({"ax": ax, "ay": ay, "az": az, "gx": gx, "gy": gy, "gz": gz})
+    
+    elif motion_type == 'rectangle':
+        # Draw a rectangle (2:1 aspect ratio)
+        # 4 edges with different lengths
+        short_samples = n_samples // 6  # ~16 samples for short edges
+        long_samples = n_samples // 3   # ~33 samples for long edges
+        accel_magnitude = 0.3 * 16384
+        
+        edge_configs = [
+            (long_samples, 1, 0),    # Right (+X), long
+            (short_samples, 0, 1),   # Up (+Y), short
+            (long_samples, -1, 0),   # Left (-X), long
+            (short_samples, 0, -1),  # Down (-Y), short
+        ]
+        
+        for num_samples, dx, dy in edge_configs:
+            for i in range(num_samples):
+                t = i / num_samples
+                
+                if t < 0.2:
+                    accel = accel_magnitude
+                elif t > 0.8:
+                    accel = -accel_magnitude
+                else:
+                    accel = 0
+                
+                ax = int(accel * dx + np.random.randn() * noise_level * 0.5)
+                ay = int(accel * dy + np.random.randn() * noise_level * 0.5)
+                az = int(gravity_z + np.random.randn() * noise_level * 0.5)
+                
+                gx = int(np.random.randn() * noise_level * 0.3)
+                gy = int(np.random.randn() * noise_level * 0.3)
+                gz = int(np.random.randn() * noise_level * 0.3)
+                
+                samples.append({"ax": ax, "ay": ay, "az": az, "gx": gx, "gy": gy, "gz": gz})
+    
+    elif motion_type == 'noisy_square':
+        # Draw a noisy/incomplete square that should fail shape detection
+        # This tests that we don't hallucinate shapes
+        edge_samples = n_samples // 4
+        accel_magnitude = 0.3 * 16384
+        high_noise = noise_level * 3  # Much more noise
+        
+        for edge in range(4):
+            for i in range(edge_samples):
+                t = i / edge_samples
+                
+                # Random gaps and inconsistent motion
+                if np.random.random() < 0.2:  # 20% chance of "glitch"
+                    accel = 0
+                elif t < 0.2:
+                    accel = accel_magnitude * (0.5 + np.random.random())  # Inconsistent
+                elif t > 0.8:
+                    accel = -accel_magnitude * (0.5 + np.random.random())
+                else:
+                    accel = np.random.randn() * 1000  # Random drift
+                
+                # Direction with added jitter
+                if edge == 0:
+                    ax = int(accel + np.random.randn() * high_noise)
+                    ay = int(np.random.randn() * high_noise * 0.5)  # Perpendicular noise
+                elif edge == 1:
+                    ax = int(np.random.randn() * high_noise * 0.5)
+                    ay = int(accel + np.random.randn() * high_noise)
+                elif edge == 2:
+                    ax = int(-accel + np.random.randn() * high_noise)
+                    ay = int(np.random.randn() * high_noise * 0.5)
+                else:
+                    ax = int(np.random.randn() * high_noise * 0.5)
+                    ay = int(-accel + np.random.randn() * high_noise)
+                
+                az = int(gravity_z + np.random.randn() * noise_level)
+                gx = int(np.random.randn() * noise_level)
+                gy = int(np.random.randn() * noise_level)
+                gz = int(np.random.randn() * noise_level)
+                
+                samples.append({"ax": ax, "ay": ay, "az": az, "gx": gx, "gy": gy, "gz": gz})
     
     elif motion_type == 'linear':
         # Linear motion with acceleration then deceleration
@@ -579,4 +822,12 @@ if __name__ == '__main__':
     logger.info("  GET  /health        - Health check")
     logger.info("")
     
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    app.run(
+    host="0.0.0.0",
+    port=5000,
+    debug=False,
+    use_reloader=False,
+    threaded=True
+    )
+
+

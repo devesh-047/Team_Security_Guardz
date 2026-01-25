@@ -11,6 +11,14 @@
  * - User should understand WHY the image looks the way it does
  * - AI reasoning must feel intentional
  * - No clutter, no debug spam
+ * 
+ * CRITICAL RENDERING RULES:
+ * - ONLY branch on response.arbitration.mode
+ * - NEVER render if render_path === false
+ * - NO_MOTION: show nothing, prompt to start
+ * - ABSTRACT_ART: render abstract only, no shapes
+ * - PARTIAL_SHAPE: render faint path + explanation
+ * - SHAPE_DETECTED: render reconstructed path + shape
  */
 
 // ==================== STATE ==================== //
@@ -169,82 +177,242 @@ function startPolling() {
 function displayResult(result) {
     state.lastResult = result;
     
-    // Display generated image
-    displayImage(result.generated_image);
+    // CRITICAL: Branch ONLY on arbitration.mode
+    const arbitration = result.arbitration || {};
+    const mode = arbitration.mode || 'abstract_art';
+    const renderPath = arbitration.render_path === true;
     
-    // Display AI interpretation
-    displayInterpretation(result.ai_interpretation);
-    
-    // Display art prompt
-    displayPrompt(result.ai_interpretation?.art_prompt);
-    
-    // Display reasoning chain
-    displayReasoning(result.ai_interpretation?.reasoning_chain);
-    
-    // Display motion descriptors
-    displayDescriptors(result.motion_descriptors);
+    // Handle display based on mode
+    switch (mode) {
+        case 'no_motion':
+            displayNoMotion(result);
+            break;
+        case 'shape_detected':
+            displayShapeDetected(result, renderPath);
+            break;
+        case 'partial_shape':
+            displayPartialShape(result, renderPath);
+            break;
+        case 'abstract_art':
+        default:
+            displayAbstractArt(result, renderPath);
+            break;
+    }
     
     // Update footer
     updateFooter(result);
 }
 
-function displayImage(imageData) {
-    if (imageData) {
-        elements.generatedImage.src = imageData;
-        elements.generatedImage.classList.remove('hidden');
-        elements.imagePlaceholder.classList.add('hidden');
+function displayNoMotion(result) {
+    // NO_MOTION: Show nothing, prompt to start drawing
+    
+    // Hide any generated image
+    if (elements.generatedImage) {
+        elements.generatedImage.classList.add('hidden');
+    }
+    if (elements.imagePlaceholder) {
+        elements.imagePlaceholder.classList.remove('hidden');
+        elements.imagePlaceholder.innerHTML = `
+            <div class="no-motion-message">
+                <p>✋ No motion detected</p>
+                <p class="hint">Start drawing in the air to create art!</p>
+            </div>
+        `;
+    }
+    
+    // Hide confidence meter
+    hideConfidenceMeter();
+    
+    // Show minimal interpretation
+    if (elements.interpretationContent) {
+        elements.interpretationContent.innerHTML = `
+            <p class="interpretation-placeholder">
+                Waiting for motion... Move your hand to begin creating.
+            </p>
+        `;
+    }
+    
+    // Clear descriptors or show minimal
+    displayDescriptors(null);
+}
+
+function displayShapeDetected(result, renderPath) {
+    // SHAPE_DETECTED: Render reconstructed path + shape art
+    
+    // Display generated image if available
+    displayImage(result.generated_image);
+    
+    // Display AI interpretation
+    displayInterpretation(result.ai_interpretation, 'shape_detected');
+    
+    // Show confidence meter for shapes
+    showConfidenceMeter(result.arbitration?.shape_confidence || result.ai_interpretation?.confidence);
+    
+    // Display shape info in prompt
+    const shapeType = result.arbitration?.detected_shape || 'shape';
+    const confidence = result.arbitration?.shape_confidence || 0;
+    displayPrompt(result.ai_interpretation?.art_prompt, `${shapeType} (${Math.round(confidence * 100)}%)`);
+    
+    // Display reasoning
+    displayReasoning(result.ai_interpretation?.reasoning_chain || result.arbitration?.decision_reasoning);
+    
+    // Display motion descriptors
+    displayDescriptors(result.motion_descriptors);
+    
+    // Render path if enabled
+    if (renderPath && result.reconstructed_path && result.reconstructed_path.length > 0) {
+        // Path rendering would go here if we had a canvas
+        console.log('Shape path available:', result.reconstructed_path.length, 'points');
     }
 }
 
-function displayInterpretation(interpretation) {
-    if (!interpretation) {
-        elements.interpretationContent.innerHTML = `
-            <p class="interpretation-placeholder">
-                The AI will explain what your motion expresses...
-            </p>
-        `;
+function displayPartialShape(result, renderPath) {
+    // PARTIAL_SHAPE: Render faint path + explanation
+    
+    // Display generated image if available (may be abstract interpretation of attempt)
+    displayImage(result.generated_image);
+    
+    // Display interpretation with partial shape context
+    displayInterpretation(result.ai_interpretation, 'partial_shape');
+    
+    // Show confidence meter (lower)
+    showConfidenceMeter(result.arbitration?.shape_confidence || 0.4);
+    
+    // Display what was attempted
+    const attemptedShape = result.arbitration?.attempted_shape || 'shape';
+    const issues = result.arbitration?.partial_match_info || '';
+    displayPrompt(result.ai_interpretation?.art_prompt, `Attempted: ${attemptedShape}`);
+    
+    // Display reasoning explaining why it failed
+    displayReasoning(result.ai_interpretation?.reasoning_chain || result.arbitration?.decision_reasoning);
+    
+    // Display motion descriptors
+    displayDescriptors(result.motion_descriptors);
+}
+
+function displayAbstractArt(result, renderPath) {
+    // ABSTRACT_ART: Render abstract art ONLY, no geometric shapes
+    
+    // Display generated image
+    displayImage(result.generated_image);
+    
+    // Display AI interpretation with abstract badge
+    displayInterpretation(result.ai_interpretation, 'abstract_art');
+    
+    // Hide confidence meter for abstract (not meaningful)
+    hideConfidenceMeter();
+    
+    // Display art prompt
+    displayPrompt(result.ai_interpretation?.art_prompt);
+    
+    // Display reasoning
+    displayReasoning(result.ai_interpretation?.reasoning_chain);
+    
+    // Display motion descriptors
+    displayDescriptors(result.motion_descriptors);
+}
+
+function displayImage(imageData) {
+    // CRITICAL: Only display if we actually have an image
+    if (imageData && imageData.length > 0) {
+        if (elements.generatedImage) {
+            elements.generatedImage.src = imageData;
+            elements.generatedImage.classList.remove('hidden');
+        }
+        if (elements.imagePlaceholder) {
+            elements.imagePlaceholder.classList.add('hidden');
+        }
+    } else {
+        // No image - show placeholder
+        if (elements.generatedImage) {
+            elements.generatedImage.classList.add('hidden');
+        }
+        if (elements.imagePlaceholder) {
+            elements.imagePlaceholder.classList.remove('hidden');
+        }
+    }
+}
+
+function displayInterpretation(interpretation, mode) {
+    if (!interpretation || !elements.interpretationContent) {
+        if (elements.interpretationContent) {
+            elements.interpretationContent.innerHTML = `
+                <p class="interpretation-placeholder">
+                    The AI will explain what your motion expresses...
+                </p>
+            `;
+        }
         return;
     }
     
     let html = '';
     
-    // Add abstract badge if applicable
-    if (interpretation.is_abstract) {
-        html += `<span class="abstract-badge">Abstract Mode</span>`;
+    // Add mode-specific badge
+    if (mode === 'abstract_art' || interpretation.is_abstract) {
+        html += `<span class="mode-badge abstract-badge">Abstract Mode</span>`;
+    } else if (mode === 'shape_detected') {
+        html += `<span class="mode-badge shape-badge">Shape Detected</span>`;
+    } else if (mode === 'partial_shape') {
+        html += `<span class="mode-badge partial-badge">Partial Match</span>`;
     }
     
     // Add interpretation text
     html += `<p class="interpretation-text">${escapeHtml(interpretation.interpretation)}</p>`;
     
     elements.interpretationContent.innerHTML = html;
-    
-    // Update confidence meter
-    const confidence = interpretation.confidence || 0;
-    elements.confidenceFill.style.width = `${confidence * 100}%`;
-    elements.confidenceValue.textContent = `${Math.round(confidence * 100)}%`;
 }
 
-function displayPrompt(prompt) {
-    if (prompt) {
-        elements.promptText.textContent = prompt;
-    } else {
-        elements.promptText.textContent = 'Awaiting motion interpretation...';
+function showConfidenceMeter(confidence) {
+    const conf = confidence || 0;
+    if (elements.confidenceFill) {
+        elements.confidenceFill.style.width = `${conf * 100}%`;
+        elements.confidenceFill.parentElement?.classList.remove('hidden');
+    }
+    if (elements.confidenceValue) {
+        elements.confidenceValue.textContent = `${Math.round(conf * 100)}%`;
+    }
+}
+
+function hideConfidenceMeter() {
+    if (elements.confidenceFill) {
+        elements.confidenceFill.parentElement?.classList.add('hidden');
+    }
+}
+
+function displayPrompt(prompt, shapeInfo) {
+    if (elements.promptText) {
+        if (prompt) {
+            let text = prompt;
+            if (shapeInfo) {
+                text = `[${shapeInfo}] ${prompt}`;
+            }
+            elements.promptText.textContent = text;
+        } else {
+            elements.promptText.textContent = 'Awaiting motion interpretation...';
+        }
     }
 }
 
 function displayReasoning(reasoning) {
-    if (reasoning) {
-        elements.reasoningText.textContent = reasoning;
-        // Expand the reasoning panel to show content
-        document.getElementById('reasoning-panel').classList.remove('collapsed');
-    } else {
-        elements.reasoningText.textContent = 'AI reasoning will appear here...';
+    if (elements.reasoningText) {
+        if (reasoning) {
+            elements.reasoningText.textContent = reasoning;
+            // Expand the reasoning panel to show content
+            const panel = document.getElementById('reasoning-panel');
+            if (panel) {
+                panel.classList.remove('collapsed');
+            }
+        } else {
+            elements.reasoningText.textContent = 'AI reasoning will appear here...';
+        }
     }
 }
 
 function displayDescriptors(descriptors) {
+    if (!elements.descriptorsGrid) return;
+    
     if (!descriptors) {
-        elements.descriptorsGrid.innerHTML = '<p class="text-muted">No data yet</p>';
+        elements.descriptorsGrid.innerHTML = '<p class="text-muted">No motion data</p>';
         return;
     }
     
