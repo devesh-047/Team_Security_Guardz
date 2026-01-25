@@ -3,192 +3,699 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Air-to-Art Sculptor</title>
-    <link rel="stylesheet" href="/static/css/style.css">
+    <title>Air-to-Art Sculptor | Gemini Edition</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-primary: #0a0a0f;
+            --bg-secondary: #12121a;
+            --bg-card: #1a1a24;
+            --accent: #6366f1;
+            --accent-glow: rgba(99, 102, 241, 0.3);
+            --text-primary: #f1f5f9;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --success: #22c55e;
+            --warning: #f59e0b;
+            --radius: 12px;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+
+        /* Header */
+        header {
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            font-weight: 700;
+            background: linear-gradient(135deg, var(--accent), #a855f7);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 0.5rem;
+        }
+
+        .tagline {
+            color: var(--text-secondary);
+            font-size: 1.1rem;
+        }
+
+        /* Status bar */
+        .status-bar {
+            display: flex;
+            gap: 1rem;
+            justify-content: center;
+            margin-bottom: 2rem;
+        }
+
+        .status-item {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 1rem;
+            background: var(--bg-card);
+            border-radius: 20px;
+            font-size: 0.85rem;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--text-muted);
+        }
+
+        .status-dot.active {
+            background: var(--success);
+            box-shadow: 0 0 8px var(--success);
+        }
+
+        .status-dot.warning {
+            background: var(--warning);
+        }
+
+        /* Main layout */
+        .main-grid {
+            display: grid;
+            grid-template-columns: 1fr 1.5fr;
+            gap: 2rem;
+        }
+
+        @media (max-width: 900px) {
+            .main-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        /* Cards */
+        .card {
+            background: var(--bg-card);
+            border-radius: var(--radius);
+            padding: 1.5rem;
+            border: 1px solid rgba(255,255,255,0.05);
+        }
+
+        .card-title {
+            font-size: 0.9rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            margin-bottom: 1rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        /* Demo buttons */
+        .demo-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 0.75rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .demo-btn {
+            padding: 1rem;
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: var(--radius);
+            background: var(--bg-secondary);
+            color: var(--text-primary);
+            cursor: pointer;
+            transition: all 0.2s;
+            font-size: 0.9rem;
+        }
+
+        .demo-btn:hover {
+            background: var(--accent);
+            border-color: var(--accent);
+            transform: translateY(-2px);
+        }
+
+        .demo-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .demo-btn .icon {
+            display: block;
+            font-size: 1.5rem;
+            margin-bottom: 0.25rem;
+        }
+
+        /* Interpretation panel */
+        .interpretation {
+            margin-top: 1.5rem;
+        }
+
+        .shape-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.5rem 1rem;
+            background: var(--accent);
+            border-radius: 20px;
+            font-weight: 600;
+            margin-bottom: 1rem;
+        }
+
+        .shape-badge.unknown {
+            background: var(--text-muted);
+        }
+
+        .confidence-bar {
+            height: 6px;
+            background: var(--bg-secondary);
+            border-radius: 3px;
+            margin: 0.5rem 0;
+            overflow: hidden;
+        }
+
+        .confidence-fill {
+            height: 100%;
+            background: var(--accent);
+            border-radius: 3px;
+            transition: width 0.5s ease;
+        }
+
+        .reasoning {
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+            line-height: 1.6;
+            padding: 1rem;
+            background: var(--bg-secondary);
+            border-radius: var(--radius);
+            margin-top: 1rem;
+        }
+
+        .emotion-tags {
+            display: flex;
+            gap: 0.5rem;
+            margin-top: 1rem;
+            flex-wrap: wrap;
+        }
+
+        .tag {
+            padding: 0.25rem 0.75rem;
+            background: var(--bg-secondary);
+            border-radius: 15px;
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+        }
+
+        /* Image display */
+        .image-container {
+            aspect-ratio: 1;
+            background: var(--bg-secondary);
+            border-radius: var(--radius);
+            overflow: hidden;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .image-container img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .placeholder {
+            text-align: center;
+            color: var(--text-muted);
+        }
+
+        .placeholder-icon {
+            font-size: 4rem;
+            opacity: 0.5;
+            margin-bottom: 1rem;
+        }
+
+        /* Loading overlay */
+        .loading-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(10, 10, 15, 0.9);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            visibility: hidden;
+            transition: all 0.3s;
+        }
+
+        .loading-overlay.active {
+            opacity: 1;
+            visibility: visible;
+        }
+
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid var(--bg-card);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .loading-text {
+            margin-top: 1rem;
+            color: var(--text-secondary);
+        }
+
+        .loading-stages {
+            margin-top: 1rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .stage {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.85rem;
+            color: var(--text-muted);
+        }
+
+        .stage.active {
+            color: var(--accent);
+        }
+
+        .stage.complete {
+            color: var(--success);
+        }
+
+        /* Art prompt display */
+        .art-prompt {
+            margin-top: 1rem;
+            padding: 1rem;
+            background: var(--bg-secondary);
+            border-radius: var(--radius);
+            font-family: monospace;
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+            word-break: break-word;
+        }
+
+        /* Footer */
+        footer {
+            text-align: center;
+            margin-top: 3rem;
+            padding: 1.5rem;
+            color: var(--text-muted);
+            font-size: 0.85rem;
+        }
+
+        footer a {
+            color: var(--accent);
+            text-decoration: none;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+    </style>
 </head>
 <body>
-    <div class="app-container">
-        <!-- Header -->
-        <header class="header">
-            <div class="logo">
-                <span class="logo-icon">✦</span>
-                <h1>Air-to-Art Sculptor</h1>
-            </div>
-            <p class="tagline">Motion Intent → Semantic Interpretation → Generative Art</p>
+    <div class="container">
+        <header>
+            <h1>✨ Air-to-Art Sculptor</h1>
+            <p class="tagline">Motion → Gemini AI → Art</p>
         </header>
 
-        <!-- Main Content -->
-        <main class="main-content">
-            <!-- Left Panel: Status & Controls -->
-            <aside class="left-panel">
-                <!-- Motion Capture Status -->
-                <section class="panel status-panel">
-                    <h2 class="panel-title">
-                        <span class="icon">📡</span>
-                        Motion Capture Status
-                    </h2>
-                    <div class="status-indicator" id="status-indicator">
-                        <div class="status-dot waiting"></div>
-                        <span class="status-text">Waiting for motion data...</span>
-                    </div>
-                    <div class="status-details" id="status-details">
-                        <p>Connect your ESP8266 device or use demo mode below.</p>
-                    </div>
-                </section>
+        <div class="status-bar">
+            <div class="status-item">
+                <span class="status-dot" id="gemini-status"></span>
+                <span>Gemini API</span>
+            </div>
+            <div class="status-item">
+                <span class="status-dot" id="image-status"></span>
+                <span>Image API</span>
+            </div>
+        </div>
 
-                <!-- Demo Controls -->
-                <section class="panel demo-panel">
-                    <h2 class="panel-title">
-                        <span class="icon">🎮</span>
-                        Demo Mode
-                    </h2>
-                    <p class="panel-description">Test the system without hardware</p>
-                    <div class="demo-buttons">
-                        <button class="demo-btn" data-type="circular" title="Smooth circular motion">
-                            <span class="btn-icon">⭕</span>
-                            Circular
+        <div class="main-grid">
+            <!-- Left panel: Controls & Interpretation -->
+            <div class="left-panel">
+                <div class="card">
+                    <div class="card-title">🎮 Demo Mode</div>
+                    <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+                        Test without hardware
+                    </p>
+                    <div class="demo-grid">
+                        <button class="demo-btn" data-type="circular">
+                            <span class="icon">⭕</span>
+                            Circle
                         </button>
-                        <button class="demo-btn" data-type="linear" title="Straight line motion">
-                            <span class="btn-icon">➡️</span>
-                            Linear
+                        <button class="demo-btn" data-type="square">
+                            <span class="icon">⬜</span>
+                            Square
                         </button>
-                        <button class="demo-btn" data-type="energetic" title="Fast, dynamic motion">
-                            <span class="btn-icon">⚡</span>
+                        <button class="demo-btn" data-type="triangle">
+                            <span class="icon">🔺</span>
+                            Triangle
+                        </button>
+                        <button class="demo-btn" data-type="linear">
+                            <span class="icon">➡️</span>
+                            Line
+                        </button>
+                        <button class="demo-btn" data-type="energetic">
+                            <span class="icon">⚡</span>
                             Energetic
                         </button>
-                        <button class="demo-btn" data-type="gentle" title="Subtle, minimal motion">
-                            <span class="btn-icon">🌊</span>
+                        <button class="demo-btn" data-type="gentle">
+                            <span class="icon">🌊</span>
                             Gentle
                         </button>
-                        <button class="demo-btn" data-type="random" title="Chaotic random motion">
-                            <span class="btn-icon">🎲</span>
+                        <button class="demo-btn" data-type="random">
+                            <span class="icon">🎲</span>
                             Random
                         </button>
+                        <button class="demo-btn" data-type="none">
+                            <span class="icon">✋</span>
+                            No Motion
+                        </button>
                     </div>
-                </section>
-
-                <!-- Motion Descriptors (Compact) -->
-                <section class="panel descriptors-panel collapsed" id="descriptors-panel">
-                    <h2 class="panel-title clickable" onclick="togglePanel('descriptors-panel')">
-                        <span class="icon">📊</span>
-                        Motion Analysis
-                        <span class="expand-icon">▼</span>
-                    </h2>
-                    <div class="panel-content">
-                        <div class="descriptors-grid" id="descriptors-grid">
-                            <!-- Populated by JavaScript -->
-                        </div>
-                    </div>
-                </section>
-            </aside>
-
-            <!-- Center: Generated Image -->
-            <section class="center-panel">
-                <div class="image-container" id="image-container">
-                    <div class="placeholder" id="image-placeholder">
-                        <div class="placeholder-content">
-                            <span class="placeholder-icon">🎨</span>
-                            <h3>Your Artwork Will Appear Here</h3>
-                            <p>Move through the air to create, or try a demo motion</p>
-                        </div>
-                    </div>
-                    <img id="generated-image" class="generated-image hidden" alt="Generated artwork">
                 </div>
-            </section>
 
-            <!-- Right Panel: AI Reasoning -->
-            <aside class="right-panel">
-                <!-- AI Interpretation -->
-                <section class="panel interpretation-panel">
-                    <h2 class="panel-title">
-                        <span class="icon">🧠</span>
-                        AI Interpretation
-                    </h2>
-                    <div class="interpretation-content" id="interpretation-content">
-                        <p class="interpretation-placeholder">
-                            The AI will explain what your motion expresses and how it interprets the intent behind your movement.
+                <div class="card interpretation" id="interpretation-card">
+                    <div class="card-title">🧠 Gemini Interpretation</div>
+                    
+                    <div id="interpretation-content">
+                        <p style="color: var(--text-muted);">
+                            Draw in the air or try a demo motion...
                         </p>
                     </div>
-                    <div class="confidence-meter" id="confidence-meter">
-                        <span class="confidence-label">Interpretation Confidence</span>
-                        <div class="confidence-bar">
-                            <div class="confidence-fill" id="confidence-fill" style="width: 0%"></div>
-                        </div>
-                        <span class="confidence-value" id="confidence-value">--</span>
-                    </div>
-                </section>
-
-                <!-- Art Prompt -->
-                <section class="panel prompt-panel">
-                    <h2 class="panel-title">
-                        <span class="icon">✨</span>
-                        Generated Art Prompt
-                    </h2>
-                    <div class="prompt-card" id="prompt-card">
-                        <code class="prompt-text" id="prompt-text">
-                            Awaiting motion interpretation...
-                        </code>
-                    </div>
-                </section>
-
-                <!-- AI Reasoning Chain (Expandable) -->
-                <section class="panel reasoning-panel collapsed" id="reasoning-panel">
-                    <h2 class="panel-title clickable" onclick="togglePanel('reasoning-panel')">
-                        <span class="icon">🔍</span>
-                        AI Reasoning Chain
-                        <span class="expand-icon">▼</span>
-                    </h2>
-                    <div class="panel-content">
-                        <pre class="reasoning-text" id="reasoning-text">
-                            Click to expand and see the AI's reasoning process...
-                        </pre>
-                    </div>
-                </section>
-            </aside>
-        </main>
-
-        <!-- Footer -->
-        <footer class="footer">
-            <div class="footer-content">
-                <p class="philosophy">
-                    <strong>Philosophy:</strong> This is not gesture recognition. 
-                    Motion intent → semantic interpretation. 
-                    Same motion ≠ same output. Physics informs meaning. AI interprets, not classifies.
-                </p>
-                <div class="footer-meta">
-                    <span id="last-update">Last update: --</span>
-                    <span class="separator">|</span>
-                    <span id="device-id">Device: --</span>
                 </div>
             </div>
-        </footer>
-    </div>
 
-    <!-- Loading Overlay -->
-    <div class="loading-overlay hidden" id="loading-overlay">
-        <div class="loading-content">
-            <div class="loading-spinner"></div>
-            <p class="loading-text" id="loading-text">Processing motion...</p>
-            <div class="loading-stages">
-                <div class="stage" id="stage-physics">
-                    <span class="stage-icon">⏳</span>
-                    Physics Processing
-                </div>
-                <div class="stage" id="stage-interpretation">
-                    <span class="stage-icon">⏳</span>
-                    AI Interpretation
-                </div>
-                <div class="stage" id="stage-artwork">
-                    <span class="stage-icon">⏳</span>
-                    Artwork Generation
+            <!-- Right panel: Generated Image -->
+            <div class="right-panel">
+                <div class="card">
+                    <div class="card-title">🎨 Generated Artwork</div>
+                    <div class="image-container" id="image-container">
+                        <div class="placeholder" id="placeholder">
+                            <div class="placeholder-icon">🎨</div>
+                            <p>Your artwork will appear here</p>
+                        </div>
+                        <img id="generated-image" class="hidden" alt="Generated artwork">
+                        
+                        <div class="loading-overlay" id="loading-overlay">
+                            <div class="spinner"></div>
+                            <div class="loading-text" id="loading-text">Processing...</div>
+                            <div class="loading-stages">
+                                <div class="stage" id="stage-features">
+                                    <span>⏳</span> Extracting features
+                                </div>
+                                <div class="stage" id="stage-gemini">
+                                    <span>⏳</span> Gemini interpretation
+                                </div>
+                                <div class="stage" id="stage-image">
+                                    <span>⏳</span> Generating artwork
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="art-prompt hidden" id="art-prompt">
+                        <!-- Art prompt will be shown here -->
+                    </div>
                 </div>
             </div>
         </div>
+
+        <footer>
+            <p>
+                Powered by <a href="https://ai.google.dev/" target="_blank">Google Gemini</a> | 
+                Hackathon Demo
+            </p>
+        </footer>
     </div>
 
-    <script src="/static/js/app.js"></script>
+    <script>
+        // ==================== STATE ====================
+        const state = {
+            isProcessing: false,
+            lastResult: null
+        };
+
+        // ==================== DOM ELEMENTS ====================
+        const elements = {
+            geminiStatus: document.getElementById('gemini-status'),
+            imageStatus: document.getElementById('image-status'),
+            interpretationContent: document.getElementById('interpretation-content'),
+            placeholder: document.getElementById('placeholder'),
+            generatedImage: document.getElementById('generated-image'),
+            loadingOverlay: document.getElementById('loading-overlay'),
+            loadingText: document.getElementById('loading-text'),
+            artPrompt: document.getElementById('art-prompt'),
+            stageFeatures: document.getElementById('stage-features'),
+            stageGemini: document.getElementById('stage-gemini'),
+            stageImage: document.getElementById('stage-image')
+        };
+
+        // ==================== INITIALIZATION ====================
+        document.addEventListener('DOMContentLoaded', () => {
+            initDemoButtons();
+            checkHealth();
+            startPolling();
+        });
+
+        function initDemoButtons() {
+            document.querySelectorAll('.demo-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (!state.isProcessing) {
+                        triggerDemo(btn.dataset.type);
+                    }
+                });
+            });
+        }
+
+        async function checkHealth() {
+            try {
+                const res = await fetch('/health');
+                const data = await res.json();
+                
+                elements.geminiStatus.classList.toggle('active', data.gemini_available);
+                elements.geminiStatus.classList.toggle('warning', !data.gemini_available);
+                elements.imageStatus.classList.toggle('active', data.image_api_available);
+                elements.imageStatus.classList.toggle('warning', !data.image_api_available);
+            } catch (e) {
+                console.error('Health check failed:', e);
+            }
+        }
+
+        // ==================== DEMO ====================
+        async function triggerDemo(type) {
+            state.isProcessing = true;
+            setButtonsDisabled(true);
+            showLoading(true);
+            
+            try {
+                // Simulate stages
+                await updateStage('features', 300);
+                await updateStage('gemini', 800);
+                await updateStage('image', 500);
+                
+                const res = await fetch(`/demo_motion?type=${type}`, { method: 'POST' });
+                const data = await res.json();
+                
+                if (data.status === 'success') {
+                    displayResult(data);
+                } else {
+                    showError(data.message);
+                }
+            } catch (e) {
+                showError(e.message);
+            } finally {
+                state.isProcessing = false;
+                setButtonsDisabled(false);
+                showLoading(false);
+            }
+        }
+
+        function updateStage(stage, delay) {
+            return new Promise(resolve => {
+                const el = document.getElementById(`stage-${stage}`);
+                el.classList.add('active');
+                el.innerHTML = `<span>⏳</span> ${el.textContent.split(' ').slice(1).join(' ')}`;
+                
+                setTimeout(() => {
+                    el.classList.remove('active');
+                    el.classList.add('complete');
+                    el.innerHTML = `<span>✓</span> ${el.textContent}`;
+                    resolve();
+                }, delay);
+            });
+        }
+
+        // ==================== DISPLAY ====================
+        function displayResult(data) {
+            state.lastResult = data;
+            
+            const interp = data.interpretation || {};
+            const features = data.motion_features || {};
+            
+            // Update status indicators
+            elements.geminiStatus.classList.toggle('active', data.gemini_available);
+            elements.imageStatus.classList.toggle('active', data.image_api_available);
+            
+            // Build interpretation HTML
+            let html = '';
+            
+            // Shape badge
+            const shape = interp.interpreted_shape || 'unknown';
+            const confidence = Math.round((interp.shape_confidence || 0) * 100);
+            const isConfident = interp.is_confident;
+            
+            html += `
+                <div class="shape-badge ${shape === 'unknown' ? 'unknown' : ''}">
+                    ${getShapeEmoji(shape)} ${shape.toUpperCase()}
+                    <span style="opacity: 0.7">${confidence}%</span>
+                </div>
+            `;
+            
+            // Confidence bar
+            html += `
+                <div style="margin-bottom: 1rem;">
+                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.25rem;">
+                        Confidence
+                    </div>
+                    <div class="confidence-bar">
+                        <div class="confidence-fill" style="width: ${confidence}%"></div>
+                    </div>
+                </div>
+            `;
+            
+            // Emotion tags
+            const style = interp.motion_style || {};
+            html += `
+                <div class="emotion-tags">
+                    <span class="tag">Speed: ${style.speed || 'medium'}</span>
+                    <span class="tag">Energy: ${style.energy || 'medium'}</span>
+                    <span class="tag">Emotion: ${style.emotion || 'neutral'}</span>
+                </div>
+            `;
+            
+            // Reasoning
+            if (interp.reasoning) {
+                html += `
+                    <div class="reasoning">
+                        <strong>Gemini says:</strong><br>
+                        ${escapeHtml(interp.reasoning)}
+                    </div>
+                `;
+            }
+            
+            elements.interpretationContent.innerHTML = html;
+            
+            // Display image
+            if (data.generated_image) {
+                elements.generatedImage.src = data.generated_image;
+                elements.generatedImage.classList.remove('hidden');
+                elements.placeholder.classList.add('hidden');
+            }
+            
+            // Show art prompt
+            if (interp.art_prompt) {
+                elements.artPrompt.textContent = interp.art_prompt;
+                elements.artPrompt.classList.remove('hidden');
+            }
+        }
+
+        function getShapeEmoji(shape) {
+            const emojis = {
+                circle: '⭕',
+                square: '⬜',
+                triangle: '🔺',
+                line: '➡️',
+                spiral: '🌀',
+                wave: '〰️',
+                unknown: '❓'
+            };
+            return emojis[shape] || '❓';
+        }
+
+        function showError(message) {
+            elements.interpretationContent.innerHTML = `
+                <div style="color: #ef4444; padding: 1rem; background: rgba(239, 68, 68, 0.1); border-radius: 8px;">
+                    <strong>Error:</strong> ${escapeHtml(message)}
+                </div>
+            `;
+        }
+
+        // ==================== UI HELPERS ====================
+        function showLoading(show) {
+            elements.loadingOverlay.classList.toggle('active', show);
+            if (show) {
+                // Reset stages
+                ['features', 'gemini', 'image'].forEach(s => {
+                    const el = document.getElementById(`stage-${s}`);
+                    el.classList.remove('active', 'complete');
+                    const text = el.textContent.split(' ').slice(1).join(' ');
+                    el.innerHTML = `<span>⏳</span> ${text}`;
+                });
+            }
+        }
+
+        function setButtonsDisabled(disabled) {
+            document.querySelectorAll('.demo-btn').forEach(btn => {
+                btn.disabled = disabled;
+            });
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // ==================== POLLING ====================
+        function startPolling() {
+            setInterval(async () => {
+                if (state.isProcessing) return;
+                
+                try {
+                    const res = await fetch('/latest_result');
+                    const data = await res.json();
+                    
+                    if (data.status === 'success') {
+                        if (!state.lastResult || data.timestamp !== state.lastResult.timestamp) {
+                            displayResult(data);
+                        }
+                    }
+                } catch (e) {
+                    // Silent fail for polling
+                }
+            }, 2000);
+        }
+    </script>
 </body>
 </html>
