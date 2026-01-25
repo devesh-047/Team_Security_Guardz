@@ -29,15 +29,19 @@ class ImageGenerator:
     """
     
     def __init__(self):
-        self.api_key = os.environ.get('BANANA_API_KEY', '')
-        self.api_url = os.environ.get('BANANA_API_URL', 'https://api.nanobanana.com/v1/generate')
-        
-        self._available = bool(self.api_key)
-        
-        if self._available:
-            logger.info("✓ Nano Banana API configured")
-        else:
-            logger.warning("⚠ BANANA_API_KEY not set - using placeholder images")
+        # No API key needed for Imagen if GEMINI_API_KEY is set (used by google-genai)
+        try:
+            import google.genai as genai
+            from google.genai import types
+            self.genai = genai
+            self.types = types
+            self._available = True
+            logger.info("✓ Google Imagen 4 API ready (via google-genai)")
+        except ImportError:
+            self.genai = None
+            self.types = None
+            self._available = False
+            logger.warning("⚠ google-genai package not installed - using placeholder images")
     
     @property
     def is_available(self) -> bool:
@@ -45,19 +49,28 @@ class ImageGenerator:
     
     def generate(self, interpretation: GeminiInterpretation) -> str:
         """
-        Generate artwork from Gemini interpretation.
-        
-        Returns base64-encoded image data URL.
+        Generate artwork from Gemini interpretation using Gemini 2.5 Flash Image API.
+        Returns base64-encoded image data URL (PNG).
         """
-        # Build the prompt
-        prompt = self._build_prompt(interpretation)
-        
-        # Try Nano Banana API
-        if self.is_available:
-            image = self._call_banana_api(prompt)
-            if image:
-                return image
-        
+        prompt = interpretation.art_prompt or self._build_prompt(interpretation)
+        if self.is_available and prompt:
+            try:
+                client = self.genai.Client()
+                response = client.models.generate_content(
+                    model='gemini-2.5-flash-image',
+                    contents=[prompt],
+                    config=self.types.GenerateContentConfig(
+                        response_modalities=['Image']
+                    )
+                )
+                # Extract image from response.parts
+                for part in getattr(response, 'parts', []):
+                    if hasattr(part, 'inline_data') and hasattr(part.inline_data, 'data'):
+                        img_b64 = part.inline_data.data
+                        return f"data:image/png;base64,{img_b64}"
+                logger.warning("Gemini API returned no image parts, using placeholder.")
+            except Exception as e:
+                logger.error(f"Gemini API error: {e}")
         # Fallback to placeholder
         return self._generate_placeholder(prompt, interpretation)
     
@@ -107,57 +120,7 @@ class ImageGenerator:
         
         return ", ".join(parts)
     
-    def _call_banana_api(self, prompt: str) -> Optional[str]:
-        """
-        Call Nano Banana API for image generation.
-        
-        Returns base64 data URL or None on failure.
-        """
-        try:
-            headers = {
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json"
-            }
-            
-            body = {
-                "prompt": prompt,
-                "negative_prompt": "blurry, low quality, text, watermark, signature, ugly",
-                "width": 512,
-                "height": 512,
-                "num_inference_steps": 25,
-                "guidance_scale": 7.5
-            }
-            
-            logger.info(f"Calling Nano Banana API with prompt: {prompt[:100]}...")
-            
-            response = requests.post(
-                self.api_url,
-                headers=headers,
-                json=body,
-                timeout=60
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                
-                # Handle different response formats
-                if "image" in data:
-                    return f"data:image/png;base64,{data['image']}"
-                elif "images" in data and len(data["images"]) > 0:
-                    return f"data:image/png;base64,{data['images'][0]}"
-                elif "output" in data:
-                    return f"data:image/png;base64,{data['output']}"
-                else:
-                    logger.warning(f"Unexpected Banana API response format: {list(data.keys())}")
-            else:
-                logger.warning(f"Banana API returned {response.status_code}: {response.text[:200]}")
-            
-        except requests.Timeout:
-            logger.error("Banana API request timed out")
-        except Exception as e:
-            logger.error(f"Banana API error: {e}")
-        
-        return None
+    # _call_banana_api is now obsolete and removed.
     
     def _generate_placeholder(self, prompt: str, interpretation: GeminiInterpretation) -> str:
         """
