@@ -304,7 +304,7 @@ if __name__ == '__main__':
     print("\n" + "="*60)
     print("  AIR-TO-ART SCULPTOR - Hackathon Edition")
     print("="*60)
-    print(f"  Gemini API: {'✓ Available' if gemini.is_available else '✗ Not configured'}")
+    #print(f"  Gemini API: {'✓ Available' if gemini.is_available else '✗ Not configured'}")
     print(f"  Image API:  {'✓ Available' if image_gen.is_available else '✗ Using placeholders'}")
     print("="*60)
     print("  Open http://localhost:5000 in your browser")

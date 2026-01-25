@@ -14,7 +14,10 @@ NO deterministic shape detection - Gemini does ALL interpretation!
 
 import os
 import json
+import re
 import logging
+import time
+from datetime import datetime
 from dataclasses import dataclass
 from typing import Dict, Any, Optional
 
@@ -29,6 +32,14 @@ except ImportError:
 from motion_features import MotionFeatures, features_to_gemini_context
 
 logger = logging.getLogger(__name__)
+
+
+def extract_json(text: str) -> dict:
+    """Safely extract JSON from text using regex. Handles Gemini's inconsistent output."""
+    match = re.search(r'\{[\s\S]*\}', text)
+    if not match:
+        raise json.JSONDecodeError("No JSON object found", text, 0)
+    return json.loads(match.group())
 
 
 @dataclass
@@ -57,7 +68,10 @@ class GeminiInterpretation:
 
 
 # Gemini system prompt for motion interpretation
-GEMINI_SYSTEM_PROMPT = """You are an AI motion interpreter for an art installation.
+GEMINI_SYSTEM_PROMPT = """DO NOT use markdown.
+DO NOT wrap output in ``` fences.
+Return raw JSON only.
+You are an AI motion interpreter for an art installation.
 
 You receive sensor data from an MPU6050 accelerometer attached to a user's hand.
 The user draws shapes or gestures in the air, and you must interpret their intent.
@@ -127,7 +141,7 @@ class GeminiInterpreter:
         if GEMINI_AVAILABLE and self.api_key:
             try:
                 genai.configure(api_key=self.api_key)
-                self.model = genai.GenerativeModel('gemini-3-flash-preview')
+                self.model = genai.GenerativeModel('gemini-2.5-flash')
                 self._initialized = True
                 logger.info("✓ Gemini API initialized successfully")
             except Exception as e:
@@ -141,6 +155,47 @@ class GeminiInterpreter:
     def is_available(self) -> bool:
         """Check if Gemini API is available."""
         return self._initialized and self.model is not None
+    
+    def generate_with_backoff(self, prompts, retries=3):
+        last_text = ""
+
+        for attempt in range(retries):
+            chunks = []
+
+            try:
+                stream = self.model.generate_content(
+                    prompts,
+                    generation_config=genai.types.GenerationConfig(
+                        temperature=0.2,
+                        max_output_tokens=8000,
+                    ),
+                    stream=True,  # 🚨 THIS IS THE FIX
+                )
+
+                for chunk in stream:
+                    if chunk.text:
+                        chunks.append(chunk.text)
+
+                text = "".join(chunks).strip()
+                last_text = text
+
+                if "{" in text and "}" in text:
+                    return text
+
+                sleep_time = 0.8 * (2 ** attempt)
+                logger.warning(
+                    f"Incomplete Gemini stream (attempt {attempt+1}/{retries}), "
+                    f"sleeping {sleep_time:.1f}s"
+                )
+                time.sleep(sleep_time)
+
+            except Exception as e:
+                sleep_time = 0.8 * (2 ** attempt)
+                logger.warning(f"Gemini stream error (attempt {attempt+1}): {e}")
+                time.sleep(sleep_time)
+
+        return last_text
+
     
     def interpret(self, features: MotionFeatures) -> GeminiInterpretation:
         """
@@ -171,28 +226,24 @@ class GeminiInterpreter:
             motion_context = features_to_gemini_context(features)
             user_prompt = GEMINI_USER_PROMPT_TEMPLATE.format(motion_context=motion_context)
             
-            # Call Gemini
-            response = self.model.generate_content(
-                [GEMINI_SYSTEM_PROMPT, user_prompt],
-                generation_config=genai.types.GenerationConfig(
-                    temperature=0.3,  # Lower temperature for more consistent output
-                    max_output_tokens=500,
-                )
-            )
-            
-            # Parse response
-            raw_text = response.text.strip()
+            # Call Gemini WITH BACKOFF RETRY
+            raw_text = self.generate_with_backoff([GEMINI_SYSTEM_PROMPT, user_prompt])
             result.raw_response = raw_text
             
-            # Clean up response (remove markdown if present)
-            if raw_text.startswith('```'):
-                raw_text = raw_text.split('```')[1]
-                if raw_text.startswith('json'):
-                    raw_text = raw_text[4:]
-            raw_text = raw_text.strip()
+            # DEBUG: Print raw Gemini output
+            print("\n" + "="*60)
+            print("DEBUG: RAW GEMINI RESPONSE")
+            print("="*60)
+            print(f"Length: {len(raw_text)} chars")
+            print(f"Content: {repr(raw_text[:500] if len(raw_text) > 500 else raw_text)}")
+            print("="*60 + "\n")
             
-            # Parse JSON
-            parsed = json.loads(raw_text)
+            # Guard against empty responses (quota throttling)
+            if not raw_text or len(raw_text) < 10:
+                raise json.JSONDecodeError("Empty Gemini response", raw_text, 0)
+            
+            # Extract JSON safely using regex (handles malformed output)
+            parsed = extract_json(raw_text)
             
             # Extract fields
             result.interpreted_shape = parsed.get('interpreted_shape', 'unknown').lower()
@@ -222,11 +273,34 @@ class GeminiInterpreter:
                        f"(confidence: {result.shape_confidence:.2f}, "
                        f"emotion: {result.emotion})")
             
+            # Print JSON interpretation to terminal
+            print("\n" + "="*60)
+            print("✅ GEMINI INTERPRETATION RESULT")
+            print("="*60)
+            output_json = {
+                "interpreted_shape": result.interpreted_shape,
+                "shape_confidence": result.shape_confidence,
+                "motion_style": {
+                    "speed": result.speed,
+                    "energy": result.energy,
+                    "emotion": result.emotion
+                },
+                "reasoning": result.reasoning,
+                "art_prompt": result.art_prompt,
+                "is_confident": result.is_confident,
+                "is_abstract": result.is_abstract
+            }
+            print(json.dumps(output_json, indent=2))
+            print("="*60 + "\n")
+            
             return result
             
         except json.JSONDecodeError as e:
-            logger.error(f"Failed to parse Gemini JSON: {e}")
-            logger.debug(f"Raw response: {result.raw_response}")
+            logger.error("Failed to parse Gemini JSON")
+            logger.error(f"Error: {e}")
+            logger.error("---- RAW GEMINI OUTPUT START ----")
+            logger.error(result.raw_response)
+            logger.error("---- RAW GEMINI OUTPUT END ----")
             return self._fallback_interpretation(features)
             
         except Exception as e:
@@ -238,6 +312,8 @@ class GeminiInterpreter:
         Fallback interpretation when Gemini is unavailable.
         Produces abstract art based on motion characteristics.
         """
+        print("\n⚠️ FALLBACK MODE ACTIVATED (Gemini unavailable or malformed JSON)\n")
+        
         result = GeminiInterpretation()
         result.interpreted_shape = "unknown"
         result.shape_confidence = 0.0
@@ -310,6 +386,51 @@ class GeminiInterpreter:
             prompt_parts.append("angular geometric fragments")
         
         return ", ".join(prompt_parts)
+    
+    def _save_to_json(self, interp: GeminiInterpretation, output_dir: str = "output") -> str:
+        """
+        Save the Gemini interpretation to a JSON file.
+        
+        Args:
+            interp: The GeminiInterpretation to save
+            output_dir: Directory to save JSON files (default: 'output')
+            
+        Returns:
+            Path to the saved JSON file
+        """
+        # Create output directory if it doesn't exist
+        os.makedirs(output_dir, exist_ok=True)
+        
+        # Generate filename with timestamp
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"interpretation_{timestamp}.json"
+        filepath = os.path.join(output_dir, filename)
+        
+        # Convert interpretation to dict
+        output_data = {
+            "timestamp": datetime.now().isoformat(),
+            "interpretation": {
+                "interpreted_shape": interp.interpreted_shape,
+                "shape_confidence": interp.shape_confidence,
+                "motion_style": {
+                    "speed": interp.speed,
+                    "energy": interp.energy,
+                    "emotion": interp.emotion
+                },
+                "reasoning": interp.reasoning,
+                "art_prompt": interp.art_prompt,
+                "is_confident": interp.is_confident,
+                "is_abstract": interp.is_abstract
+            },
+            "raw_response": interp.raw_response
+        }
+        
+        # Write to JSON file
+        with open(filepath, 'w', encoding='utf-8') as f:
+            json.dump(output_data, f, indent=2, ensure_ascii=False)
+        
+        logger.info(f"Interpretation saved to: {filepath}")
+        return filepath
 
 
 def interpretation_to_dict(interp: GeminiInterpretation) -> Dict[str, Any]:
