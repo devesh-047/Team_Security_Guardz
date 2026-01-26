@@ -27,11 +27,11 @@
 // ==================== CONFIGURATION ====================
 
 // WiFi credentials - UPDATE THESE
-const char* WIFI_SSID = "Galaxy A72 9AB3";
-const char* WIFI_PASSWORD = "12345678";
+const char* WIFI_SSID = "Nothing";
+const char* WIFI_PASSWORD = "Nothing123";
 
 // Backend server - UPDATE THIS
-const char* BACKEND_URL = "http://192.168.166.235:5000/upload_motion";
+const char* BACKEND_URL = "http://10.19.19.20:5000/upload_motion";
 
 // MPU6050 I2C address (default: 0x68, alternate: 0x69 if AD0 is HIGH)
 const uint8_t MPU6050_ADDR = 0x68;
