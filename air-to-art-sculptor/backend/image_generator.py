@@ -28,8 +28,18 @@ class ImageGenerator:
     Falls back to placeholder SVGs if API is unavailable.
     """
     
+    # Set to True to enable image generation (uses API credits)
+    ENABLE_IMAGE_GENERATION = False
+    
     def __init__(self):
         # No API key needed for Imagen if GEMINI_API_KEY is set (used by google-genai)
+        if not self.ENABLE_IMAGE_GENERATION:
+            self.genai = None
+            self.types = None
+            self._available = False
+            logger.info("⏸ Image generation DISABLED (set ENABLE_IMAGE_GENERATION=True to enable)")
+            return
+            
         try:
             import google.genai as genai
             from google.genai import types
