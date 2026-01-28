@@ -1,4 +1,4 @@
-firmware/air-to-art-sculptor/.pio
+firmware/air-to-art-sculptor/.pio/
 .env
 backend/venv/
 backend/__pycache__/
