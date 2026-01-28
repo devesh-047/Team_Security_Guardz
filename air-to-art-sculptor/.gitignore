@@ -3,3 +3,4 @@ firmware/air-to-art-sculptor/.pio/
 backend/venv/
 backend/__pycache__/
 firmware/air-to-art-sculptor/.vscode/ 
+.vscode/
