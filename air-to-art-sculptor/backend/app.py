@@ -20,9 +20,10 @@ from flask import Flask, request, jsonify, render_template
 from flask_cors import CORS
 
 # Import simplified modules
-from motion_features import extract_motion_features, features_to_dict, MotionFeatures
-from gemini_interpreter import GeminiInterpreter, interpretation_to_dict
-from image_generator import ImageGenerator
+from .motion_processor import extract_motion_features, features_to_dict, MotionFeatures
+from .gemini_interpreter import GeminiInterpreter, interpretation_to_dict
+from .image_generator import ImageGenerator
+
 
 # ==================== CONFIGURATION ====================
 

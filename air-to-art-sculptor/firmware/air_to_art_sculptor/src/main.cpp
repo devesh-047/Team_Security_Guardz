@@ -23,8 +23,8 @@
 const char* WIFI_SSID = "Nothing";
 const char* WIFI_PASSWORD = "Nothing123";
 
-// Backend server - UPDATE THIS
-const char* BACKEND_URL = "http://10.19.19.235:5000/upload_motion";
+// Backend server - UPDATE THIS (set to host LAN IP)
+const char* BACKEND_URL = "http://10.19.19.20:5000/upload_motion";
 
 const uint8_t MPU6050_ADDR = 0x68;
 

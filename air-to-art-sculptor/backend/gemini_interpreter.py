@@ -29,7 +29,8 @@ except ImportError:
     GEMINI_AVAILABLE = False
     genai = None
 
-from motion_features import MotionFeatures, features_to_gemini_context
+from .motion_processor import MotionFeatures, features_to_dict as features_to_gemini_context
+
 
 logger = logging.getLogger(__name__)
 
@@ -68,54 +69,46 @@ class GeminiInterpretation:
 
 
 # Gemini system prompt for motion interpretation
-GEMINI_SYSTEM_PROMPT = """DO NOT use markdown.
-DO NOT wrap output in ``` fences.
-Return raw JSON only.
-You are an AI motion interpreter for an art installation.
+GEMINI_SYSTEM_PROMPT = """Return raw JSON only. No markdown.
 
-You receive ANALYZED motion data from an MPU6050 accelerometer, including:
-- Reconstructed trajectory geometry
-- Pre-computed shape confidence scores
-- Corner angles and curvature analysis
+You are an AI art director for an interactive motion-to-art installation.
+
+You receive:
+- Motion descriptors (energy, smoothness, curvature, dimensionality, rhythm)
+- Possible geometric shape candidates (from deterministic analysis)
 
 YOUR TASK:
-1. Review the geometric evidence and shape candidates provided
-2. Use the shape scores as a starting point, but apply your reasoning
-3. Resolve ambiguous cases using the full context
-4. Assess the motion style (speed, energy, emotion)
-5. Generate an evocative art prompt
 
-CRITICAL RULES:
-- TRUST the geometric analysis - it comes from trajectory reconstruction
-- If a shape candidate has score > 0.4, it's likely correct
-- If all scores are low (< 0.3), say "unknown"
-- Your confidence should align with the best shape score
-- Provide clear reasoning that references the geometric evidence
-- Art prompts should capture both shape AND emotion
+1. Interpret the MOTION QUALITIES, not just the geometry.
+2. Map the motion to real-world metaphors or phenomena 
+   (examples: storm, blooming flower, spinning carousel, falling leaf, orbiting planet).
+3. Produce a abstract art concepts inspired by this motion.
+4. Each concept must become a ready-to-use image generation prompt.
 
-SHAPE INTERPRETATION GUIDE:
-- Line: High closure ratio (open path), 1 segment, low curvature
-- Circle: Low closure ratio (closed), high curvature consistency
-- Square: ~4 corners with ~90° angles, closed path
-- Triangle: ~3 corners with ~60° angles, closed path
-- U-shape: 2 corners, partially open path
-- Wave: Multiple segments, open path, alternating angles
-- Spiral: Curved path, partially open, consistent curvature
+Focus on:
+- Color palette
+- Texture/material style
+- Composition type (radial, central, diagonal, layered, etc.)
+- Motion feeling translated into visual style
 
-OUTPUT FORMAT (strict JSON):
+OUTPUT JSON FORMAT:
+
 {
-    "interpreted_shape": "square" | "circle" | "triangle" | "line" | "spiral" | "wave" | "u_shape" | "unknown",
-    "shape_confidence": 0.0 to 1.0,
-    "motion_style": {
-        "speed": "slow" | "medium" | "fast",
-        "energy": "low" | "medium" | "high",
-        "emotion": "calm" | "focused" | "assertive" | "playful" | "chaotic" | "hesitant"
-    },
-    "reasoning": "Explain your interpretation referencing the geometric evidence",
-    "art_prompt": "A detailed, evocative prompt for generating artwork that captures this motion"
+  "concepts": [
+    {
+      "title": "short metaphor name",
+      "rationale": "why this metaphor matches the motion",
+      "image_prompt": "full prompt for image model including style, colors, textures, composition"
+    }
+  ],
+  "motion_style": {
+    "energy": "...",
+    "smoothness": "...",
+    "emotion": "..."
+  }
 }
+"""
 
-IMPORTANT: Output ONLY valid JSON, no markdown, no extra text."""
 
 
 GEMINI_USER_PROMPT_TEMPLATE = """Analyze this motion data from a hand-held IMU sensor:
@@ -214,13 +207,21 @@ class GeminiInterpreter:
         
         # Handle stationary motion
         if features.is_stationary:
-            result.interpreted_shape = "unknown"
+            concept = parsed.get("concept", {})
+
+            result.reasoning = concept.get("rationale", "")
+            result.art_prompt = concept.get("image_prompt", "")
+
+            motion_style = parsed.get("motion_style", {})
+            result.energy = motion_style.get("energy", "medium")
+            result.emotion = motion_style.get("emotion", "neutral")
+            result.speed = motion_style.get("speed", "medium")
+
+            # We no longer rely on Gemini for shape classification
+            result.interpreted_shape = "abstract"
             result.shape_confidence = 0.0
-            result.reasoning = "Minimal motion detected. The device was mostly stationary."
-            result.emotion = "calm"
-            result.energy = "low"
+            result.is_confident = False
             result.is_abstract = True
-            result.art_prompt = self._generate_abstract_prompt(features, "stillness")
             return result
         
         # If Gemini not available, use fallback
@@ -261,7 +262,12 @@ class GeminiInterpreter:
             result.emotion = motion_style.get('emotion', 'neutral')
             
             result.reasoning = parsed.get('reasoning', '')
-            result.art_prompt = parsed.get('art_prompt', '')
+            # Prefer image_prompt from first concept if available
+            concepts = parsed.get('concepts', [])
+            if concepts and isinstance(concepts, list) and isinstance(concepts[0], dict):
+                result.art_prompt = concepts[0].get('image_prompt', '')
+            else:
+                result.art_prompt = parsed.get('art_prompt', '')
             
             # Determine confidence
             result.is_confident = (

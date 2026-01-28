@@ -16,7 +16,8 @@ from typing import Optional
 import hashlib
 import colorsys
 
-from gemini_interpreter import GeminiInterpretation
+from .gemini_interpreter import GeminiInterpretation
+
 
 logger = logging.getLogger(__name__)
 
@@ -29,60 +30,87 @@ class ImageGenerator:
     """
     
     # Set to True to enable image generation (uses API credits)
-    ENABLE_IMAGE_GENERATION = False
+    ENABLE_IMAGE_GENERATION = True
     
-    def __init__(self):
-        # No API key needed for Imagen if GEMINI_API_KEY is set (used by google-genai)
-        if not self.ENABLE_IMAGE_GENERATION:
-            self.genai = None
-            self.types = None
-            self._available = False
-            logger.info("⏸ Image generation DISABLED (set ENABLE_IMAGE_GENERATION=True to enable)")
-            return
+    # def __init__(self):
+    #     # No API key needed for Imagen if GEMINI_API_KEY is set (used by google-genai)
+    #     if not self.ENABLE_IMAGE_GENERATION:
+    #         self.genai = None
+    #         self.types = None
+    #         self._available = False
+    #         logger.info("⏸ Image generation DISABLED (set ENABLE_IMAGE_GENERATION=True to enable)")
+    #         return
             
+    #     try:
+    #         import google.genai as genai
+    #         from google.genai import types
+    #         self.genai = genai
+    #         self.types = types
+    #         self._available = True
+    #         logger.info("✓ Google Imagen 4 API ready (via google-genai)")
+    #     except ImportError:
+    #         self.genai = None
+    #         self.types = None
+    #         self._available = False
+    #         logger.warning("⚠ google-genai package not installed - using placeholder images")
+    def __init__(self):
+        self.api_key = os.environ.get("STABILITY_API_KEY")
+        self.is_available = self.api_key is not None
+    # @property
+    # def is_available(self) -> bool:
+    #     return self._available
+    def generate(self, interpretation: GeminiInterpretation):
+        # Always return a string: PNG data URL on success, SVG placeholder on error/disabled
+        if not self.ENABLE_IMAGE_GENERATION or not self.is_available:
+            return self._generate_placeholder(interpretation.art_prompt or "", interpretation)
+
+        prompt = interpretation.art_prompt
+        url = "https://api.stability.ai/v2beta/stable-image/generate/core"
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Accept": "application/json"
+        }
+        data = {
+            "prompt": prompt,
+            "output_format": "png"
+        }
         try:
-            import google.genai as genai
-            from google.genai import types
-            self.genai = genai
-            self.types = types
-            self._available = True
-            logger.info("✓ Google Imagen 4 API ready (via google-genai)")
-        except ImportError:
-            self.genai = None
-            self.types = None
-            self._available = False
-            logger.warning("⚠ google-genai package not installed - using placeholder images")
-    
-    @property
-    def is_available(self) -> bool:
-        return self._available
-    
-    def generate(self, interpretation: GeminiInterpretation) -> str:
-        """
-        Generate artwork from Gemini interpretation using Gemini 2.5 Flash Image API.
-        Returns base64-encoded image data URL (PNG).
-        """
-        prompt = interpretation.art_prompt or self._build_prompt(interpretation)
-        if self.is_available and prompt:
-            try:
-                client = self.genai.Client()
-                response = client.models.generate_content(
-                    model='gemini-2.5-flash-image',
-                    contents=[prompt],
-                    config=self.types.GenerateContentConfig(
-                        response_modalities=['Image']
-                    )
-                )
-                # Extract image from response.parts
-                for part in getattr(response, 'parts', []):
-                    if hasattr(part, 'inline_data') and hasattr(part.inline_data, 'data'):
-                        img_b64 = part.inline_data.data
-                        return f"data:image/png;base64,{img_b64}"
-                logger.warning("Gemini API returned no image parts, using placeholder.")
-            except Exception as e:
-                logger.error(f"Gemini API error: {e}")
-        # Fallback to placeholder
-        return self._generate_placeholder(prompt, interpretation)
+            response = requests.post(url, headers=headers, files={"none": ""}, data=data)
+            if response.status_code != 200:
+                logging.error(f"Stability AI error: {response.status_code} {response.text}")
+                return self._generate_placeholder(prompt or "", interpretation)
+            image_bytes = response.content
+            image_base64 = base64.b64encode(image_bytes).decode("utf-8")
+            return f"data:image/png;base64,{image_base64}"
+        except Exception as e:
+            logging.error(f"Stability AI exception: {e}")
+            return self._generate_placeholder(prompt or "", interpretation)
+    # def generate(self, interpretation: GeminiInterpretation) -> str:
+    #     """
+    #     Generate artwork from Gemini interpretation using Gemini 2.5 Flash Image API.
+    #     Returns base64-encoded image data URL (PNG).
+    #     """
+    #     prompt = interpretation.art_prompt or self._build_prompt(interpretation)
+    #     if self.is_available and prompt:
+    #         try:
+    #             client = self.genai.Client()
+    #             response = client.models.generate_content(
+    #                 model='gemini-2.5-flash-image',
+    #                 contents=[prompt],
+    #                 config=self.types.GenerateContentConfig(
+    #                     response_modalities=['Image']
+    #                 )
+    #             )
+    #             # Extract image from response.parts
+    #             for part in getattr(response, 'parts', []):
+    #                 if hasattr(part, 'inline_data') and hasattr(part.inline_data, 'data'):
+    #                     img_b64 = part.inline_data.data
+    #                     return f"data:image/png;base64,{img_b64}"
+    #             logger.warning("Gemini API returned no image parts, using placeholder.")
+    #         except Exception as e:
+    #             logger.error(f"Gemini API error: {e}")
+    #     # Fallback to placeholder
+    #     return self._generate_placeholder(prompt, interpretation)
     
     def _build_prompt(self, interpretation: GeminiInterpretation) -> str:
         """

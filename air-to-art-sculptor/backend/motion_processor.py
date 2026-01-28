@@ -30,9 +30,110 @@ from typing import List, Tuple, Optional
 import math
 
 # Import new trajectory and shape detection modules
-from trajectory import TrajectoryReconstructor, TrajectoryResult, trajectory_to_dict
-from shape_detector import ShapeDetector, ShapeDetectionResult, shape_result_to_dict
-from arbitration import Arbitrator, ArbitrationResult, OutputMode, arbitration_to_dict
+# from .trajectory import TrajectoryReconstructor, TrajectoryResult, trajectory_to_dict
+# from .shape_detector import ShapeDetector, ShapeDetectionResult, shape_result_to_dict
+# from .arbitration import Arbitrator, ArbitrationResult, OutputMode, arbitration_to_dict
+
+
+# ==================== GEOMETRY SHAPE PIPELINE ====================
+
+def rdp(points, epsilon):
+    if len(points) < 3:
+        return points
+    start, end = points[0], points[-1]
+    line = end - start
+    line_norm = np.linalg.norm(line)
+    dmax, index = 0, 0
+
+    for i in range(1, len(points) - 1):
+        d = np.linalg.norm(np.cross(line, points[i] - start)) / (line_norm + 1e-6)
+        if d > dmax:
+            index, dmax = i, d
+
+    if dmax > epsilon:
+        res1 = rdp(points[:index+1], epsilon)
+        res2 = rdp(points[index:], epsilon)
+        return np.vstack((res1[:-1], res2))
+    return np.vstack((start, end))
+
+
+def fit_circle_least_squares(points):
+    x, y = points[:, 0], points[:, 1]
+    A = np.column_stack([2*x, 2*y, np.ones(len(points))])
+    b = x**2 + y**2
+    c, _, _, _ = np.linalg.lstsq(A, b, rcond=None)
+    cx, cy, c0 = c
+    radius = np.sqrt(c0 + cx**2 + cy**2)
+    dists = np.sqrt((x - cx)**2 + (y - cy)**2)
+    residual = np.mean(np.abs(dists - radius))
+    return radius, residual
+
+
+def detect_shape_from_path(path2d):
+    simplified = rdp(path2d, epsilon=0.02)
+    n = len(simplified)
+    bbox = np.ptp(simplified, axis=0)
+    if np.max(bbox) < 0.05:
+        return "unknown", 0.1
+    # --- Closure test ---
+    start_end_dist = np.linalg.norm(path2d[0] - path2d[-1])
+    bbox_size = np.max(np.ptp(path2d, axis=0)) + 1e-6
+    closure_ratio = start_end_dist / bbox_size
+
+    is_closed = closure_ratio < 0.2
+
+    radius, residual = fit_circle_least_squares(path2d)
+    circularity = residual / (radius + 1e-6)
+
+    if is_closed and circularity < 0.15:
+        return "circle", 1 - circularity
+
+    if is_closed and n == 3:
+        return "triangle", 0.9
+
+    if is_closed and n == 4:
+        vecs = np.diff(np.vstack([simplified, simplified[0]]), axis=0)
+        angles = []
+        for i in range(4):
+            v1, v2 = vecs[i], vecs[(i+1) % 4]
+            dot = np.dot(v1, v2) / (np.linalg.norm(v1)*np.linalg.norm(v2) + 1e-6)
+            angle = np.degrees(np.arccos(np.clip(dot, -1, 1)))
+            angles.append(angle)
+        if np.sum(np.abs(np.array(angles) - 90) < 20) >= 3:
+            return "rectangle", 0.9
+
+    return "unknown", 0.3
+def resample_path_uniform(path, n_points=120):
+    """Resample polyline to uniform arc-length spacing."""
+    deltas = np.diff(path, axis=0)
+    dists = np.linalg.norm(deltas, axis=1)
+    cumulative = np.insert(np.cumsum(dists), 0, 0)
+    total_length = cumulative[-1]
+
+    if total_length < 1e-6:
+        return path
+
+    uniform_dists = np.linspace(0, total_length, n_points)
+    resampled = []
+
+    j = 0
+    for d in uniform_dists:
+        while j < len(cumulative) - 2 and cumulative[j+1] < d:
+            j += 1
+        t = (d - cumulative[j]) / (cumulative[j+1] - cumulative[j] + 1e-6)
+        p = path[j] * (1 - t) + path[j+1] * t
+        resampled.append(p)
+
+    return np.array(resampled)
+def smooth_path(path, window=7):
+    """Simple moving average smoothing for geometry path."""
+    if len(path) < window:
+        return path
+    kernel = np.ones(window) / window
+    x = np.convolve(path[:, 0], kernel, mode='same')
+    y = np.convolve(path[:, 1], kernel, mode='same')
+    return np.column_stack((x, y))
+
 
 
 @dataclass
@@ -145,9 +246,9 @@ class MotionProcessor:
         self.energy_burst_ratio = 2.5
         
         # === NEW: Intent-aware drawing components ===
-        self.trajectory_reconstructor = TrajectoryReconstructor()
-        self.shape_detector = ShapeDetector()
-        self.arbitrator = Arbitrator()
+        # self.trajectory_reconstructor = TrajectoryReconstructor()
+        # self.shape_detector = ShapeDetector()
+        # self.arbitrator = Arbitrator()
         
     def process(self, payload: dict) -> Tuple[MotionDescriptors, np.ndarray]:
         """
@@ -189,89 +290,90 @@ class MotionProcessor:
         
         return descriptors, positions
     
-    def process_with_shape_detection(self, payload: dict) -> dict:
-        """
-        Extended processing entry point with shape detection.
+    # def process_with_shape_detection(self, payload: dict) -> dict:
+    #     """
+    #     Extended processing entry point with shape detection.
         
-        This runs BOTH pipelines:
-        1. Original motion semantics (preserved completely)
-        2. Intent-aware drawing reconstruction (NEW)
+    #     This runs BOTH pipelines:
+    #     1. Original motion semantics (preserved completely)
+    #     2. Intent-aware drawing reconstruction (NEW)
         
-        Args:
-            payload: Raw IMU data from ESP8266
+    #     Args:
+    #         payload: Raw IMU data from ESP8266
             
-        Returns:
-            Dictionary containing:
-            - descriptors: MotionDescriptors (original)
-            - positions: Basic reconstructed path (original)
-            - trajectory: TrajectoryResult (NEW)
-            - shape_detection: ShapeDetectionResult (NEW)
-            - arbitration: ArbitrationResult (NEW)
-        """
-        # === ORIGINAL PIPELINE (PRESERVED) ===
-        descriptors, positions = self.process(payload)
+    #     Returns:
+    #         Dictionary containing:
+    #         - descriptors: MotionDescriptors (original)
+    #         - positions: Basic reconstructed path (original)
+    #         - trajectory: TrajectoryResult (NEW)
+    #         - shape_detection: ShapeDetectionResult (NEW)
+    #         - arbitration: ArbitrationResult (NEW)
+    #     """
+    #     # === ORIGINAL PIPELINE (PRESERVED) ===
+    #     descriptors, positions = self.process(payload)
         
-        # === NEW: INTENT-AWARE DRAWING PIPELINE ===
+    #     # === NEW: INTENT-AWARE DRAWING PIPELINE ===
         
-        # Extract filtered acceleration for trajectory reconstruction
-        config = payload.get('config', {})
-        self.accel_sensitivity = config.get('accel_sensitivity', 16384.0)
-        self.gyro_sensitivity = config.get('gyro_sensitivity', 131.0)
+    #     # Extract filtered acceleration for trajectory reconstruction
+    #     config = payload.get('config', {})
+    #     self.accel_sensitivity = config.get('accel_sensitivity', 16384.0)
+    #     self.gyro_sensitivity = config.get('gyro_sensitivity', 131.0)
         
-        sample_rate = payload.get('sample_rate_hz', 20)
-        dt = 1.0 / sample_rate
+    #     sample_rate = payload.get('sample_rate_hz', 20)
+    #     dt = 1.0 / sample_rate
         
-        samples = payload.get('samples', [])
+    #     samples = payload.get('samples', [])
         
-        if len(samples) < 10:
-            # Insufficient data
-            trajectory = TrajectoryResult()
-            shape_result = ShapeDetectionResult()
-            shape_result.failure_reason = "Insufficient samples for analysis"
-            arbitration = ArbitrationResult()
-            arbitration.mode = OutputMode.NO_MOTION
-            arbitration.decision_reasoning = "Insufficient motion data"
-        else:
-            # Get filtered acceleration
-            accel, _ = self._convert_to_physical_units(samples)
-            accel_filtered = self._filter_noise(accel, dt)
+    #     if len(samples) < 10:
+    #         # Insufficient data
+    #         trajectory = TrajectoryResult()
+    #         shape_result = ShapeDetectionResult()
+    #         shape_result.failure_reason = "Insufficient samples for analysis"
+    #         arbitration = ArbitrationResult()
+    #         arbitration.mode = OutputMode.NO_MOTION
+    #         arbitration.decision_reasoning = "Insufficient motion data"
+    #     else:
+    #         # Get filtered acceleration
+    #         accel, _ = self._convert_to_physical_units(samples)
+    #         accel_filtered = self._filter_noise(accel, dt)
             
-            # Step 1: Advanced trajectory reconstruction
-            trajectory = self.trajectory_reconstructor.reconstruct(
-                accel_filtered, dt,
-                apply_zupt=True,
-                apply_closure_correction=True,
-                apply_planar_fitting=True
-            )
+    #         # Step 1: Advanced trajectory reconstruction
+    #         trajectory = self.trajectory_reconstructor.reconstruct(
+    #             accel_filtered, dt,
+    #             apply_zupt=True,
+    #             apply_closure_correction=True,
+    #             apply_planar_fitting=True
+    #         )
             
-            # Step 2: Shape detection on reconstructed trajectory
-            shape_result = self.shape_detector.detect(
-                positions_2d=trajectory.positions_2d,
-                positions_3d=trajectory.positions_3d,
-                is_planar=trajectory.is_planar,
-                planarity_score=trajectory.planarity_score,
-                is_closed=trajectory.is_closed,
-                closure_error_normalized=trajectory.closure_error_normalized,
-                total_length=trajectory.total_length
-            )
+    #         # Step 2: Shape detection on reconstructed trajectory
+    #         # Geometry-preserving shape path
+    #         shape_path2d = self._build_shape_trajectory(accel_filtered)
+    #         shape_path2d = resample_path_uniform(shape_path2d)
+    #         shape_path2d = smooth_path(shape_path2d)
+    #         shape_name, confidence = detect_shape_from_path(shape_path2d)
+
+    #         shape_result = ShapeDetectionResult()
+    #         shape_result.detected_shape = shape_name
+    #         shape_result.confidence = confidence
+
             
-            # Step 3: Arbitrate output mode
-            arbitration = self.arbitrator.arbitrate(
-                shape_result=shape_result,
-                motion_confidence=descriptors.motion_confidence,
-                path_length=trajectory.total_length,
-                positions_2d=trajectory.positions_2d if trajectory.is_planar else None,
-                positions_3d=trajectory.positions_3d,
-                is_planar=trajectory.is_planar
-            )
+    #         # Step 3: Arbitrate output mode
+    #         arbitration = self.arbitrator.arbitrate(
+    #             shape_result=shape_result,
+    #             motion_confidence=descriptors.motion_confidence,
+    #             path_length=trajectory.total_length,
+    #             positions_2d=trajectory.positions_2d if trajectory.is_planar else None,
+    #             positions_3d=trajectory.positions_3d,
+    #             is_planar=trajectory.is_planar
+    #         )
         
-        return {
-            'descriptors': descriptors,
-            'positions': positions,
-            'trajectory': trajectory,
-            'shape_detection': shape_result,
-            'arbitration': arbitration
-        }
+    #     return {
+    #         'descriptors': descriptors,
+    #         'positions': positions,
+    #         'trajectory': trajectory,
+    #         'shape_detection': shape_result,
+    #         'arbitration': arbitration
+    #     }
     
     def _convert_to_physical_units(self, samples: List[dict]) -> Tuple[np.ndarray, np.ndarray]:
         """
@@ -394,6 +496,24 @@ class MotionProcessor:
         accel_smoothed[noise_mask] = 0
         
         return accel_smoothed
+    def _build_shape_trajectory(self, accel_filtered: np.ndarray) -> np.ndarray:
+        norms = np.linalg.norm(accel_filtered, axis=1, keepdims=True) + 1e-6
+        direction = accel_filtered / norms
+
+        var = np.var(direction, axis=0)
+        drop_axis = np.argmin(var)
+
+        if drop_axis == 0:
+            path2d = direction[:, 1:3]
+        elif drop_axis == 1:
+            path2d = direction[:, [0, 2]]
+        else:
+            path2d = direction[:, 0:2]
+
+        path2d = np.cumsum(path2d, axis=0)
+        path2d -= np.mean(path2d, axis=0)
+        return path2d
+
     
     def _reconstruct_path(self, accel: np.ndarray, dt: float) -> np.ndarray:
         """
@@ -790,3 +910,48 @@ def format_extended_results(results: dict) -> dict:
         output['arbitration'] = arbitration_to_dict(results['arbitration'])
     
     return output
+# ==================== HACKATHON ADAPTER LAYER ====================
+
+@dataclass
+class MotionFeatures:
+    energy_level: str = "medium"
+    smoothness: float = 0.5
+    direction_changes: int = 0
+    is_stationary: bool = False
+    is_planar: bool = True
+
+
+def extract_motion_features(payload: dict) -> MotionFeatures:
+    """
+    Lightweight wrapper so backend can stay simple.
+    Internally uses full MotionProcessor.
+    """
+    processor = MotionProcessor()
+    descriptors, positions = processor.process(payload)
+
+    f = MotionFeatures()
+
+    # Energy mapping
+    if descriptors.mean_speed > 0.7:
+        f.energy_level = "high"
+    elif descriptors.mean_speed < 0.2:
+        f.energy_level = "low"
+    else:
+        f.energy_level = "medium"
+
+    f.smoothness = descriptors.smoothness_score
+    f.direction_changes = descriptors.num_direction_changes
+    f.is_stationary = descriptors.total_path_length < 0.1
+    f.is_planar = descriptors.planarity_score > 0.8
+
+    return f
+
+
+def features_to_dict(f: MotionFeatures) -> dict:
+    return {
+        "energy_level": f.energy_level,
+        "smoothness": f.smoothness,
+        "direction_changes": f.direction_changes,
+        "is_stationary": f.is_stationary,
+        "is_planar": f.is_planar
+    }

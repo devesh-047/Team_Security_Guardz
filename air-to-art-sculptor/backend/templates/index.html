@@ -618,10 +618,13 @@
             
             // Display image
             if (data.generated_image) {
+                elements.generatedImage.onload = () => {
+                    elements.generatedImage.classList.remove('hidden');
+                    elements.placeholder.classList.add('hidden');
+                };
                 elements.generatedImage.src = data.generated_image;
-                elements.generatedImage.classList.remove('hidden');
-                elements.placeholder.classList.add('hidden');
             }
+
             
             // Show art prompt
             if (interp.art_prompt) {
