@@ -1,4 +1,4 @@
 .pio
 .env
 backend/venv/
-__pycache__/
+backend/__pycache__/
