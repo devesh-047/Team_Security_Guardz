@@ -68,17 +68,19 @@ class ImageGenerator:
         url = "https://api.stability.ai/v2beta/stable-image/generate/core"
         headers = {
             "Authorization": f"Bearer {self.api_key}",
-            "Accept": "application/json"
+            "Accept": "image/*"  # Request binary image instead of JSON
         }
         data = {
             "prompt": prompt,
             "output_format": "png"
         }
         try:
-            response = requests.post(url, headers=headers, files={"none": ""}, data=data)
+            # Send as multipart/form-data by using both files and data parameters
+            response = requests.post(url, headers=headers, files={"none": ''}, data=data)
             if response.status_code != 200:
                 logging.error(f"Stability AI error: {response.status_code} {response.text}")
                 return self._generate_placeholder(prompt or "", interpretation)
+            # Response is binary image data
             image_bytes = response.content
             image_base64 = base64.b64encode(image_bytes).decode("utf-8")
             return f"data:image/png;base64,{image_base64}"
