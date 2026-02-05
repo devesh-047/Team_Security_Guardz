@@ -26,8 +26,10 @@ import numpy as np
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import butter, filtfilt
 from dataclasses import dataclass, field
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Dict, Any
 import math
+
+from . import motion_features as geometry_features
 
 # Import new trajectory and shape detection modules
 # from .trajectory import TrajectoryReconstructor, TrajectoryResult, trajectory_to_dict
@@ -240,7 +242,8 @@ class MotionProcessor:
         
         # Direction change threshold (radians)
         # Angle change > this is considered a "sharp turn"
-        self.direction_change_threshold = np.pi / 3  # 60 degrees
+        # Lowered to 30 degrees to match hand-drawn shapes
+        self.direction_change_threshold = np.pi / 6  # 30 degrees (was 45)
         
         # Energy burst threshold (relative to mean)
         self.energy_burst_ratio = 2.5
@@ -669,6 +672,20 @@ class MotionProcessor:
         if direction_changes:
             desc.direction_change_intensity = np.mean(direction_changes)
         
+        # DEBUG: Log direction change detection
+        import sys
+        angles_found = []
+        for i in range(1, min(n-1, 50)):
+            v1 = positions[i] - positions[i-1]
+            v2 = positions[i+1] - positions[i]
+            len1 = np.linalg.norm(v1)
+            len2 = np.linalg.norm(v2)
+            if len1 > 0.01 and len2 > 0.01:
+                angle = np.arccos(np.clip(np.dot(v1/len1, v2/len2), -1, 1))
+                angles_found.append(np.degrees(angle))
+        if angles_found:
+            print(f"[DIRECTION DEBUG] angles (deg): min={min(angles_found):.1f}, max={max(angles_found):.1f}, mean={np.mean(angles_found):.1f}, threshold={np.degrees(self.direction_change_threshold):.1f}°, found={len(direction_changes)}", file=sys.stderr)
+        
         # ==================== SPEED PROFILE ====================
         
         speeds = segment_lengths / dt
@@ -703,8 +720,10 @@ class MotionProcessor:
             desc.jerk_magnitude = np.mean(jerk_magnitudes)
             
             # Normalize jerk to smoothness score (0=jerky, 1=smooth)
-            # Empirical scaling based on typical hand motion
-            desc.smoothness_score = max(0, 1 - desc.jerk_magnitude / 50)
+            # Empirical scaling: IMU hand motion typically has jerk 5-100
+            # Cap jerk to reasonable range for hand motion
+            jerk_clamped = min(desc.jerk_magnitude, 100)
+            desc.smoothness_score = max(0, 1 - jerk_clamped / 50)
         
         # ==================== SYMMETRY ====================
         
@@ -919,6 +938,8 @@ class MotionFeatures:
     direction_changes: int = 0
     is_stationary: bool = False
     is_planar: bool = True
+    shape_candidates: List[Dict[str, Any]] = field(default_factory=list)
+    shape_scores: Dict[str, float] = field(default_factory=dict)
 
 
 def extract_motion_features(payload: dict) -> MotionFeatures:
@@ -944,6 +965,23 @@ def extract_motion_features(payload: dict) -> MotionFeatures:
     f.is_stationary = descriptors.total_path_length < 0.1
     f.is_planar = descriptors.planarity_score > 0.8
 
+    # DEBUG: Log motion processor output
+    import sys
+    print(f"[MOTION DEBUG] path_length={descriptors.total_path_length:.3f}, mean_speed={descriptors.mean_speed:.3f}, smoothness={descriptors.smoothness_score:.3f}, direction_changes={descriptors.num_direction_changes}", file=sys.stderr)
+
+    # Add deterministic geometry-based shape candidates for Gemini context
+    try:
+        geo_features = geometry_features.extract_motion_features(payload)
+        if geo_features.shape_scores:
+            f.shape_scores = {k: float(v) for k, v in geo_features.shape_scores.__dict__.items()}
+            f.shape_candidates = [
+                {"shape": name, "score": float(score)}
+                for name, score in geo_features.shape_scores.top_candidates(3)
+            ]
+    except Exception:
+        # Geometry extraction is best-effort; keep pipeline robust
+        pass
+
     return f
 
 
@@ -953,5 +991,7 @@ def features_to_dict(f: MotionFeatures) -> dict:
         "smoothness": f.smoothness,
         "direction_changes": f.direction_changes,
         "is_stationary": f.is_stationary,
-        "is_planar": f.is_planar
+        "is_planar": f.is_planar,
+        "shape_candidates": f.shape_candidates,
+        "shape_scores": f.shape_scores
     }

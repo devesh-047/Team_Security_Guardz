@@ -64,7 +64,7 @@ class ImageGenerator:
         if not self.ENABLE_IMAGE_GENERATION or not self.is_available:
             return self._generate_placeholder(interpretation.art_prompt or "", interpretation)
 
-        prompt = interpretation.art_prompt
+        prompt = self._build_prompt(interpretation)
         url = "https://api.stability.ai/v2beta/stable-image/generate/core"
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -132,17 +132,17 @@ class ImageGenerator:
             energy = interpretation.energy
             
             shape_prompts = {
-                "circle": f"A perfect circle traced in the air, {emotion} energy, continuous flowing motion",
-                "square": f"A bold square shape drawn with {emotion} intent, four distinct corners",
-                "triangle": f"A dynamic triangle form, three decisive points, {emotion} presence",
-                "line": f"A decisive straight line cutting through space, {emotion} and direct",
-                "spiral": f"An expanding spiral, {emotion} unwinding motion, organic flow",
-                "wave": f"A rhythmic wave pattern, {emotion} oscillation, flowing energy"
+                "circle": f"Primary subject: a dominant central circle, {emotion} energy, continuous flowing motion, circular geometry defines the composition",
+                "square": f"Primary subject: a bold square, {emotion} intent, strong orthogonal edges, square geometry defines the composition, four distinct corners",
+                "triangle": f"Primary subject: a dynamic triangle, three decisive points, {emotion} presence, triangular geometry defines the composition",
+                "line": f"Primary subject: a decisive straight line, {emotion} and direct, linear geometry defines the composition",
+                "spiral": f"Primary subject: an expanding spiral, {emotion} unwinding motion, spiral geometry defines the composition",
+                "wave": f"Primary subject: a rhythmic wave pattern, {emotion} oscillation, wave geometry defines the composition"
             }
             
-            base = shape_prompts.get(shape, f"A {shape} shape drawn with {emotion} motion")
+            base = shape_prompts.get(shape, f"Primary subject: a {shape} shape drawn with {emotion} motion")
             parts.append(base)
-            
+            parts.append(f"{shape} motif repeated, structured composition, geometric emphasis")
             # Add energy-based modifiers
             if energy == "high":
                 parts.append("vibrant colors, dynamic motion blur, high contrast")

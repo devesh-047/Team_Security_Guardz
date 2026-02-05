@@ -35,6 +35,29 @@ from .motion_processor import MotionFeatures, features_to_dict as features_to_ge
 logger = logging.getLogger(__name__)
 
 
+def _to_serializable(val):
+    """Convert numpy/bool types to native Python types for JSON serialization."""
+    try:
+        import numpy as np
+    except Exception:
+        np = None
+
+    if np is not None:
+        if isinstance(val, np.integer):
+            return int(val)
+        if isinstance(val, np.floating):
+            return float(val)
+        if isinstance(val, np.ndarray):
+            return val.tolist()
+        if isinstance(val, np.bool_):
+            return bool(val)
+    if isinstance(val, dict):
+        return {k: _to_serializable(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [_to_serializable(v) for v in val]
+    return val
+
+
 def extract_json(text: str) -> dict:
     """Safely extract JSON from text using regex. Handles Gemini's inconsistent output."""
     match = re.search(r'\{[\s\S]*\}', text)
@@ -80,10 +103,13 @@ You receive:
 YOUR TASK:
 
 1. Interpret the MOTION QUALITIES, not just the geometry.
-2. Map the motion to real-world metaphors or phenomena 
+2. If shape candidates are present, use them to decide a likely shape.
+    - If top candidate score >= 0.6, prefer that shape.
+    - If scores are close or low, return "unknown" with low confidence.
+3. Map the motion to real-world metaphors or phenomena 
    (examples: storm, blooming flower, spinning carousel, falling leaf, orbiting planet).
-3. Produce a abstract art concepts inspired by this motion.
-4. Each concept must become a ready-to-use image generation prompt.
+4. Produce an abstract art concept inspired by this motion.
+5. Each concept must become a ready-to-use image generation prompt.
 
 Focus on:
 - Color palette
@@ -94,18 +120,20 @@ Focus on:
 OUTPUT JSON FORMAT:
 
 {
-  "concepts": [
-    {
-      "title": "short metaphor name",
-      "rationale": "why this metaphor matches the motion",
-      "image_prompt": "full prompt for image model including style, colors, textures, composition"
+    "interpreted_shape": "square|circle|triangle|line|spiral|wave|unknown",
+    "shape_confidence": 0.0,
+    "concepts": [
+        {
+            "title": "short metaphor name",
+            "rationale": "why this metaphor matches the motion",
+            "image_prompt": "full prompt for image model including style, colors, textures, composition"
+        }
+    ],
+    "motion_style": {
+        "speed": "slow|medium|fast",
+        "energy": "low|medium|high",
+        "emotion": "..."
     }
-  ],
-  "motion_style": {
-    "energy": "...",
-    "smoothness": "...",
-    "emotion": "..."
-  }
 }
 """
 
@@ -231,7 +259,12 @@ class GeminiInterpreter:
         try:
             # Build prompt with motion context
             motion_context = features_to_gemini_context(features)
-            user_prompt = GEMINI_USER_PROMPT_TEMPLATE.format(motion_context=motion_context)
+            motion_context_text = (
+                json.dumps(_to_serializable(motion_context), indent=2)
+                if isinstance(motion_context, dict)
+                else str(motion_context)
+            )
+            user_prompt = GEMINI_USER_PROMPT_TEMPLATE.format(motion_context=motion_context_text)
             
             # Call Gemini WITH BACKOFF RETRY
             raw_text = self.generate_with_backoff([GEMINI_SYSTEM_PROMPT, user_prompt])
