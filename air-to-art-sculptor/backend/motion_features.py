@@ -184,7 +184,7 @@ def _extract_geometric_features(traj):
         corners_angle = 0
         if len(angles) > 5:
             angles = np.array(angles)
-            corner_threshold = 35.0
+            corner_threshold = 40.0  # Stricter threshold
             corners = []
             for i, angle in enumerate(angles):
                 if angle > corner_threshold:
@@ -194,7 +194,7 @@ def _extract_geometric_features(traj):
             print(f"[DIRECTION DEBUG] angles (deg): min={np.min(angles):.1f}, max={np.max(angles):.1f}, mean={np.mean(angles):.1f}, threshold={corner_threshold}°, found={len(corners)}", file=sys.stderr)
 
             if corners:
-                min_spacing = max(3, int(len(traj) * 0.08))
+                min_spacing = max(5, int(len(traj) * 0.12))  # More aggressive merging
                 merged = [corners[0]]
                 for idx in corners[1:]:
                     if idx - merged[-1] > min_spacing:
@@ -231,10 +231,11 @@ def _compute_shape_scores(geo):
         circle_geo = (1-geo.closure_ratio)*0.6 + math.exp(-(geo.aspect_ratio-1)**2)*0.4
         circle_score = max(circle_geo, fit_score * 0.75, angle_score * 0.75)
 
-        # Penalize circle when polygon-like corners appear
+        # STRONGLY penalize circle when polygon-like corners appear
         corner_damp = 1.0
         if geo.num_segments >= 3:
-            corner_damp = max(0.35, 1.0 - 0.18 * (geo.num_segments - 2))
+            # Harsh penalty: drop quickly with corner count
+            corner_damp = max(0.15, 1.0 - 0.35 * (geo.num_segments - 2))
 
         # Mild extra penalty for non-circular aspect when corners are present
         aspect_damp = 1.0
@@ -248,19 +249,21 @@ def _compute_shape_scores(geo):
     # LINE: Open path with high aspect ratio (elongated)
     scores.line = geo.closure_ratio * (geo.aspect_ratio/5)
 
-    # POLYGON: Closed path with 3-7 corners (square/triangle collapse)
-    if geo.closure_ratio < 0.25 and geo.num_segments >= 3:
-        # Prefer 3-6 corners, but allow up to 7 with penalty
-        count_penalty = math.exp(-((geo.num_segments - 4) / 2.4) ** 2)
+    # POLYGON: Closed/semi-closed path with 3-7 corners (square/triangle collapse)
+    if geo.closure_ratio < 0.5 and 3 <= geo.num_segments <= 7:
+        # Boost polygon when corners are detected, regardless of closure
+        count_bonus = math.exp(-((geo.num_segments - 4) / 2.8) ** 2)  # Peak at 4
         aspect_bonus = math.exp(-((geo.aspect_ratio - 1.0) / 1.2) ** 2)
-        closure_bonus = max(0.4, 1.0 - geo.closure_ratio)
-        scores.polygon = count_penalty * aspect_bonus * closure_bonus * 1.1
+        closure_bonus = max(0.6, 1.0 - geo.closure_ratio)  # Still prefer closed, but accept open
+        scores.polygon = count_bonus * aspect_bonus * closure_bonus * 1.2
     else:
         scores.polygon = 0.15
 
     # WAVE/SPIRAL: Open path with moderate oscillation
+    # Suppress wave if corners are detected (means it's a polygon, not a wave)
     open_factor = min(1.0, max(0.0, (geo.closure_ratio - 0.1) / 0.4))
-    scores.wave = open_factor * math.exp(-(geo.aspect_ratio-2)**2) * 0.6
+    corner_suppression = max(0.0, 1.0 - 0.25 * geo.num_segments)  # Kill wave if corners exist
+    scores.wave = open_factor * math.exp(-(geo.aspect_ratio-2)**2) * 0.6 * corner_suppression
 
     # UNKNOWN: Only increase if all scores are low or very ambiguous
     shape_scores = [scores.line, scores.circle, scores.polygon, scores.wave]
