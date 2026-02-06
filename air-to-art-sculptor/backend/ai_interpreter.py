@@ -678,6 +678,8 @@ Your role is to add ARTISTIC MEANING to shapes, not to identify them."""
         result.is_abstract = False
         
         shape_type = arbitration.detected_shape or "form"
+        if shape_type in {"square", "triangle", "rectangle"}:
+            shape_type = "polygon"
         
         # Shape-specific artistic interpretations (without naming the shape in output)
         shape_qualities = {
@@ -691,19 +693,9 @@ Your role is to add ARTISTIC MEANING to shapes, not to identify them."""
                 "visual": ["stretched circle", "orbital path", "elliptical flow"],
                 "emotion": "contemplation"
             },
-            "square": {
-                "qualities": ["stability", "order", "foundation", "balance", "structure"],
-                "visual": ["four equal sides", "perfect corners", "grounded form"],
-                "emotion": "determination"
-            },
-            "rectangle": {
-                "qualities": ["proportion", "ratio", "frames", "boundaries", "windows"],
-                "visual": ["proportional sides", "rectangular frame", "bounded space"],
-                "emotion": "determination"
-            },
-            "triangle": {
-                "qualities": ["direction", "ascension", "trinity", "dynamic tension"],
-                "visual": ["three-pointed form", "triangular energy", "directional thrust"],
+            "polygon": {
+                "qualities": ["structure", "intent", "faceted rhythm", "balance", "geometry"],
+                "visual": ["angled facets", "multi-edged form", "geometric rhythm"],
                 "emotion": "determination"
             },
             "line": {

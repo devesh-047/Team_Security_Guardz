@@ -21,8 +21,7 @@ from scipy.ndimage import gaussian_filter1d
 class ShapeScores:
     line: float = 0.0
     circle: float = 0.0
-    square: float = 0.0
-    triangle: float = 0.0
+    polygon: float = 0.0
     u_shape: float = 0.0
     wave: float = 0.0
     spiral: float = 0.0
@@ -126,6 +125,24 @@ def _angle_progression_score(traj):
     return max(0, consistency)
 
 
+def _rdp(points, epsilon):
+    if len(points) < 3:
+        return points
+    start, end = points[0], points[-1]
+    line = end - start
+    line_norm = np.linalg.norm(line)
+    dmax, index = 0.0, 0
+    for i in range(1, len(points) - 1):
+        d = np.linalg.norm(np.cross(line, points[i] - start)) / (line_norm + 1e-6)
+        if d > dmax:
+            index, dmax = i, d
+    if dmax > epsilon:
+        res1 = _rdp(points[:index+1], epsilon)
+        res2 = _rdp(points[index:], epsilon)
+        return np.vstack((res1[:-1], res2))
+    return np.vstack((start, end))
+
+
 # ==================== GEOMETRY ====================
 
 def _extract_geometric_features(traj):
@@ -137,50 +154,59 @@ def _extract_geometric_features(traj):
     geo.closure_distance = float(np.linalg.norm(traj[-1] - traj[0]))
     geo.closure_ratio = geo.closure_distance / (geo.total_path_length + 1e-6)
 
-    # Detect corners using CURVATURE with aggressive filtering
-    if len(traj) > 5:
-        curvatures = []
-        for i in range(1, len(traj) - 1):
-            v1 = traj[i] - traj[i-1]
-            v2 = traj[i+1] - traj[i]
-            
+    # Detect corners using RDP simplification + angle fallback
+    if len(traj) > 10:
+        # RDP simplification is more stable for hand-drawn polygons
+        eps = 0.02  # Trajectory is normalized to ~[0,1]
+        simplified = _rdp(traj, eps)
+        is_closed = geo.closure_ratio < 0.2
+        if is_closed:
+            if np.linalg.norm(simplified[0] - simplified[-1]) > eps:
+                simplified = np.vstack([simplified, simplified[0]])
+        corners_rdp = max(0, (len(simplified) - 1) if is_closed else len(simplified))
+
+        # Angle-based fallback for noisy or overly simplified paths
+        angles = []
+        indices = []
+        for i in range(2, len(traj) - 2):
+            v1 = traj[i] - traj[i-2]
+            v2 = traj[i+2] - traj[i]
             len1 = np.linalg.norm(v1)
             len2 = np.linalg.norm(v2)
-            
-            if len1 > 0.01 and len2 > 0.01:
+            if len1 > 0.02 and len2 > 0.02:
                 v1 = v1 / len1
                 v2 = v2 / len2
                 dot = np.clip(np.dot(v1, v2), -1, 1)
-                angle = np.arccos(dot)
-                arc = (len1 + len2) / 2
-                curvatures.append(angle / (arc + 1e-6))
-        
-        if len(curvatures) > 10:
-            curvatures = np.array(curvatures)
-            # Stronger smoothing: wider window to reduce noise
-            curvatures_smooth = np.convolve(curvatures, np.ones(5)/5, mode='same')
-            # Higher threshold: mean + 1.0*std (was 0.5*std)
-            mean_curv = np.mean(curvatures_smooth)
-            std_curv = np.std(curvatures_smooth)
-            threshold = mean_curv + 1.0 * std_curv
-            
-            # Find peaks by local maxima comparison
-            peaks = []
-            for i in range(1, len(curvatures_smooth) - 1):
-                if (curvatures_smooth[i] > threshold and 
-                    curvatures_smooth[i] > curvatures_smooth[i-1] and 
-                    curvatures_smooth[i] > curvatures_smooth[i+1]):
-                    peaks.append(i)
-            
-            # Merge nearby peaks (within 5 samples)
-            if peaks:
-                merged = [peaks[0]]
-                for p in peaks[1:]:
-                    if p - merged[-1] > 5:
-                        merged.append(p)
-                geo.num_segments = len(merged)
-            else:
-                geo.num_segments = 0
+                angle_deg = np.degrees(np.arccos(dot))
+                angles.append(angle_deg)
+                indices.append(i)
+
+        corners_angle = 0
+        if len(angles) > 5:
+            angles = np.array(angles)
+            corner_threshold = 35.0
+            corners = []
+            for i, angle in enumerate(angles):
+                if angle > corner_threshold:
+                    corners.append(indices[i])
+
+            import sys
+            print(f"[DIRECTION DEBUG] angles (deg): min={np.min(angles):.1f}, max={np.max(angles):.1f}, mean={np.mean(angles):.1f}, threshold={corner_threshold}°, found={len(corners)}", file=sys.stderr)
+
+            if corners:
+                min_spacing = max(3, int(len(traj) * 0.08))
+                merged = [corners[0]]
+                for idx in corners[1:]:
+                    if idx - merged[-1] > min_spacing:
+                        merged.append(idx)
+                corners_angle = len(merged)
+                print(f"[CORNER DEBUG] raw_corners={len(corners)}, after_merge={len(merged)}, spacing={min_spacing}", file=sys.stderr)
+
+        # Prefer RDP when it yields a plausible polygon; otherwise fall back
+        if 3 <= corners_rdp <= 6:
+            geo.num_segments = corners_rdp
+        elif corners_angle > 0:
+            geo.num_segments = corners_angle
         else:
             geo.num_segments = 0
     else:
@@ -200,47 +226,44 @@ def _compute_shape_scores(geo):
     fit_score = _circle_fit_score(geo.trajectory)
     angle_score = _angle_progression_score(geo.trajectory)
 
-    # CIRCLE: Only high confidence if truly closed AND consistent radius
-    if geo.closure_ratio < 0.15:
-        circle_geo = (1-geo.closure_ratio)*0.5 + math.exp(-(geo.aspect_ratio-1)**2)*0.3
-        scores.circle = max(circle_geo, fit_score * 0.7, angle_score * 0.7)
+    # CIRCLE: Reward closed paths with low aspect ratio
+    if geo.closure_ratio < 0.35:  # More forgiving: allow slightly open circles
+        circle_geo = (1-geo.closure_ratio)*0.6 + math.exp(-(geo.aspect_ratio-1)**2)*0.4
+        circle_score = max(circle_geo, fit_score * 0.75, angle_score * 0.75)
+
+        # Penalize circle when polygon-like corners appear
+        corner_damp = 1.0
+        if geo.num_segments >= 3:
+            corner_damp = max(0.35, 1.0 - 0.18 * (geo.num_segments - 2))
+
+        # Mild extra penalty for non-circular aspect when corners are present
+        aspect_damp = 1.0
+        if geo.num_segments >= 3 and geo.aspect_ratio > 1.2:
+            aspect_damp = math.exp(-((geo.aspect_ratio - 1.2) / 0.7) ** 2)
+
+        scores.circle = circle_score * corner_damp * aspect_damp
     else:
-        scores.circle = 0.2
+        scores.circle = 0.25  # Very open path: low confidence
 
     # LINE: Open path with high aspect ratio (elongated)
     scores.line = geo.closure_ratio * (geo.aspect_ratio/5)
 
-    # SQUARE: Robust to noisy trajectory
-    # Detect with 2-5 corners (some noise tolerance)
-    if 2 <= geo.num_segments <= 5:
-        # Good corner count for square! Higher confidence
-        corner_penalty = 1.0 - abs(geo.num_segments - 4) * 0.12
-        open_preference = 1.0 if geo.closure_ratio > 0.15 else 0.85
-        aspect_bonus = math.exp(-(geo.aspect_ratio - 1.0)**2 / 0.35)
-        scores.square = corner_penalty * open_preference * aspect_bonus * 1.1  # Boost!
-    elif geo.num_segments >= 6:
-        # Too many corners: likely a messy circle or wave, not a square
-        scores.square = 0.15
+    # POLYGON: Closed path with 3-7 corners (square/triangle collapse)
+    if geo.closure_ratio < 0.25 and geo.num_segments >= 3:
+        # Prefer 3-6 corners, but allow up to 7 with penalty
+        count_penalty = math.exp(-((geo.num_segments - 4) / 2.4) ** 2)
+        aspect_bonus = math.exp(-((geo.aspect_ratio - 1.0) / 1.2) ** 2)
+        closure_bonus = max(0.4, 1.0 - geo.closure_ratio)
+        scores.polygon = count_penalty * aspect_bonus * closure_bonus * 1.1
     else:
-        # No clear corners: fall back to aspect ratio heuristic
-        if 1.0 <= geo.aspect_ratio <= 1.8 and geo.closure_ratio > 0.1:
-            aspect_match = math.exp(-(geo.aspect_ratio - 1.2)**2 / 0.4)
-            scores.square = aspect_match * 0.5  # Conservative
-        else:
-            scores.square = 0.1
-
-    # TRIANGLE: ~3 corner detections
-    if 2 <= geo.num_segments <= 4:
-        corner_penalty_tri = 1.0 - abs(geo.num_segments - 3) * 0.1
-        scores.triangle = corner_penalty_tri * 0.9
-    else:
-        scores.triangle = 0.15
+        scores.polygon = 0.15
 
     # WAVE/SPIRAL: Open path with moderate oscillation
-    scores.wave = (1.0 - geo.closure_ratio) * math.exp(-(geo.aspect_ratio-2)**2) * 0.6
+    open_factor = min(1.0, max(0.0, (geo.closure_ratio - 0.1) / 0.4))
+    scores.wave = open_factor * math.exp(-(geo.aspect_ratio-2)**2) * 0.6
 
     # UNKNOWN: Only increase if all scores are low or very ambiguous
-    shape_scores = [scores.line, scores.circle, scores.square, scores.triangle, scores.wave]
+    shape_scores = [scores.line, scores.circle, scores.polygon, scores.wave]
     max_score = max(shape_scores)
     if max_score < 0.3:
         # All scores are low: truly unknown
@@ -279,7 +302,7 @@ def extract_motion_features(payload):
     import sys
     best_shape, best_score = scores.best_shape()
     print(f"\n[SHAPE DEBUG] corners={geo.num_segments}, closure={geo.closure_ratio:.3f}, aspect={geo.aspect_ratio:.2f}", file=sys.stderr)
-    print(f"[SHAPE DEBUG] scores → circle={scores.circle:.3f}, square={scores.square:.3f}, triangle={scores.triangle:.3f}, line={scores.line:.3f}, wave={scores.wave:.3f}", file=sys.stderr)
+    print(f"[SHAPE DEBUG] scores → circle={scores.circle:.3f}, polygon={scores.polygon:.3f}, line={scores.line:.3f}, wave={scores.wave:.3f}", file=sys.stderr)
     print(f"[SHAPE DEBUG] BEST: {best_shape}={best_score:.3f}", file=sys.stderr)
 
     features.geometry = geo

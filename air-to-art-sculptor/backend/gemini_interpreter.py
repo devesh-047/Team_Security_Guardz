@@ -71,7 +71,7 @@ class GeminiInterpretation:
     """Structured output from Gemini interpretation."""
     
     # Shape detection
-    interpreted_shape: str = "unknown"      # square, circle, line, triangle, unknown
+    interpreted_shape: str = "unknown"      # polygon, circle, line, wave, unknown
     shape_confidence: float = 0.0           # 0.0 - 1.0
     
     # Motion style
@@ -120,7 +120,7 @@ Focus on:
 OUTPUT JSON FORMAT:
 
 {
-    "interpreted_shape": "square|circle|triangle|line|spiral|wave|unknown",
+    "interpreted_shape": "polygon|circle|line|spiral|wave|unknown",
     "shape_confidence": 0.0,
     "concepts": [
         {

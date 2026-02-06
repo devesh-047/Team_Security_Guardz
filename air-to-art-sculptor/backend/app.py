@@ -215,7 +215,7 @@ def generate_demo_samples(motion_type: str, num_samples: int = 100):
     """
     Generate synthetic IMU samples for demo mode.
     
-    Types: circular, linear, square, triangle, random, gentle, energetic, none
+    Types: circular, linear, polygon, random, gentle, energetic, none
     """
     samples = []
     
@@ -231,30 +231,20 @@ def generate_demo_samples(motion_type: str, num_samples: int = 100):
             ay = int(np.cos(t * 2 * np.pi / 2) * 3000)
             az = gravity + int(np.sin(t * 4 * np.pi) * 500)
             
-        elif motion_type == 'square':
-            # 4-segment motion with sharp turns
-            segment = int((t / 5.0) * 4) % 4
-            intensity = 2500
+        elif motion_type == 'polygon':
+            # 5-segment motion with sharp turns
+            segment = int((t / 5.0) * 5) % 5
+            intensity = 2600
             if segment == 0:
                 ax, ay = intensity, 0
             elif segment == 1:
-                ax, ay = 0, intensity
+                ax, ay = int(intensity * 0.6), int(intensity * 0.9)
             elif segment == 2:
-                ax, ay = -intensity, 0
+                ax, ay = -intensity, int(intensity * 0.3)
+            elif segment == 3:
+                ax, ay = -int(intensity * 0.4), -intensity
             else:
-                ax, ay = 0, -intensity
-            az = gravity
-            
-        elif motion_type == 'triangle':
-            # 3-segment motion
-            segment = int((t / 5.0) * 3) % 3
-            intensity = 3000
-            if segment == 0:
-                ax, ay = intensity, int(intensity * 0.5)
-            elif segment == 1:
-                ax, ay = -intensity, int(intensity * 0.5)
-            else:
-                ax, ay = 0, -intensity
+                ax, ay = int(intensity * 0.8), -int(intensity * 0.6)
             az = gravity
             
         elif motion_type == 'linear':

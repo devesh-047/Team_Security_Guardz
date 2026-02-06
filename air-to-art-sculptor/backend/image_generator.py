@@ -133,8 +133,7 @@ class ImageGenerator:
             
             shape_prompts = {
                 "circle": f"Primary subject: a dominant central circle, {emotion} energy, continuous flowing motion, circular geometry defines the composition",
-                "square": f"Primary subject: a bold square, {emotion} intent, strong orthogonal edges, square geometry defines the composition, four distinct corners",
-                "triangle": f"Primary subject: a dynamic triangle, three decisive points, {emotion} presence, triangular geometry defines the composition",
+                "polygon": f"Primary subject: a bold polygon, {emotion} intent, crisp angled edges, polygon geometry defines the composition",
                 "line": f"Primary subject: a decisive straight line, {emotion} and direct, linear geometry defines the composition",
                 "spiral": f"Primary subject: an expanding spiral, {emotion} unwinding motion, spiral geometry defines the composition",
                 "wave": f"Primary subject: a rhythmic wave pattern, {emotion} oscillation, wave geometry defines the composition"
@@ -200,10 +199,8 @@ class ImageGenerator:
         
         if shape == "circle":
             shape_element = f'<circle cx="200" cy="200" r="120" fill="none" stroke="{accent}" stroke-width="8" opacity="0.8"/>'
-        elif shape == "square":
-            shape_element = f'<rect x="80" y="80" width="240" height="240" fill="none" stroke="{accent}" stroke-width="8" opacity="0.8"/>'
-        elif shape == "triangle":
-            shape_element = f'<polygon points="200,60 320,320 80,320" fill="none" stroke="{accent}" stroke-width="8" opacity="0.8"/>'
+        elif shape == "polygon":
+            shape_element = f'<polygon points="200,40 340,140 300,320 100,320 60,140" fill="none" stroke="{accent}" stroke-width="8" opacity="0.8"/>'
         elif shape == "line":
             shape_element = f'<line x1="60" y1="200" x2="340" y2="200" stroke="{accent}" stroke-width="8" stroke-linecap="round" opacity="0.8"/>'
         else:

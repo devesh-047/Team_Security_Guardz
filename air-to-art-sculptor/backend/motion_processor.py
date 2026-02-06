@@ -90,19 +90,8 @@ def detect_shape_from_path(path2d):
     if is_closed and circularity < 0.15:
         return "circle", 1 - circularity
 
-    if is_closed and n == 3:
-        return "triangle", 0.9
-
-    if is_closed and n == 4:
-        vecs = np.diff(np.vstack([simplified, simplified[0]]), axis=0)
-        angles = []
-        for i in range(4):
-            v1, v2 = vecs[i], vecs[(i+1) % 4]
-            dot = np.dot(v1, v2) / (np.linalg.norm(v1)*np.linalg.norm(v2) + 1e-6)
-            angle = np.degrees(np.arccos(np.clip(dot, -1, 1)))
-            angles.append(angle)
-        if np.sum(np.abs(np.array(angles) - 90) < 20) >= 3:
-            return "rectangle", 0.9
+    if is_closed and 3 <= n <= 7:
+        return "polygon", 0.85
 
     return "unknown", 0.3
 def resample_path_uniform(path, n_points=120):
