@@ -97,35 +97,34 @@ GEMINI_SYSTEM_PROMPT = """Return raw JSON only. No markdown.
 You are an AI art director for an interactive motion-to-art installation.
 
 You receive:
-- Motion descriptors (energy, smoothness, curvature, dimensionality, rhythm)
-- Possible geometric shape candidates (from deterministic analysis)
+- Motion descriptors (energy, smoothness, direction changes, planarity)
+- Shape candidates with confidence scores (from deterministic geometric analysis)
 
 YOUR TASK:
 
-1. Interpret the MOTION QUALITIES, not just the geometry.
-2. If shape candidates are present, use them to decide a likely shape.
-    - If top candidate score >= 0.6, prefer that shape.
-    - If scores are close or low, return "unknown" with low confidence.
-3. Map the motion to real-world metaphors or phenomena 
-   (examples: storm, blooming flower, spinning carousel, falling leaf, orbiting planet).
-4. Produce an abstract art concept inspired by this motion.
-5. Each concept must become a ready-to-use image generation prompt.
+1. **INTERPRET THE MOTION FREELY:**
+   - If shape_candidates are provided AND the top score is >= 0.5, you SHOULD use that shape
+   - However, if no candidates have score >= 0.5, feel free to interpret the motion on your own
+   - Use motion descriptors (smoothness, energy, direction changes) to infer what the user intended
+   - "polygon" means square/rectangle
 
-Focus on:
-- Color palette
-- Texture/material style
-- Composition type (radial, central, diagonal, layered, etc.)
-- Motion feeling translated into visual style
+2. **Shape decision guidelines:**
+   - Top candidate score >= 0.7 → Strong geometric detection, use that shape with confidence >= 0.8
+   - Top candidate score >= 0.5 → Moderate geometric detection, use that shape with confidence >= 0.6
+   - Top candidate score < 0.5 → Low geometric confidence, interpret freely based on motion style
+   - No candidates or all "unknown" → Fully creative interpretation based on motion characteristics
+
+3. Create vivid artistic metaphors and image generation prompts matching your interpretation.
 
 OUTPUT JSON FORMAT:
 
 {
-    "interpreted_shape": "polygon|circle|line|spiral|wave|unknown",
+    "interpreted_shape": "circle|polygon|line|wave|spiral|unknown",
     "shape_confidence": 0.0,
     "concepts": [
         {
             "title": "short metaphor name",
-            "rationale": "why this metaphor matches the motion",
+            "rationale": "why this metaphor matches the motion AND the detected shape",
             "image_prompt": "full prompt for image model including style, colors, textures, composition"
         }
     ],
@@ -143,8 +142,11 @@ GEMINI_USER_PROMPT_TEMPLATE = """Analyze this motion data from a hand-held IMU s
 
 {motion_context}
 
+{shape_hint}
+
 Based on this data, interpret what shape or gesture the user was attempting to draw.
-Remember: Only claim a shape if you're confident (>0.6). Otherwise, say "unknown".
+- If shape_candidates show a confident detection (score >= 0.5), strongly consider using that shape
+- If no candidates are confident, interpret freely based on motion characteristics
 
 Output your interpretation as JSON."""
 
@@ -264,7 +266,32 @@ class GeminiInterpreter:
                 if isinstance(motion_context, dict)
                 else str(motion_context)
             )
-            user_prompt = GEMINI_USER_PROMPT_TEMPLATE.format(motion_context=motion_context_text)
+            
+            # DEBUG: Check shape_candidates early
+            print(f"\n[DEBUG EARLY] motion_context type: {type(motion_context)}", file=__import__('sys').stderr)
+            if isinstance(motion_context, dict):
+                print(f"[DEBUG EARLY] motion_context keys: {motion_context.keys()}", file=__import__('sys').stderr)
+                if 'shape_candidates' in motion_context:
+                    cands = motion_context['shape_candidates']
+                    print(f"[DEBUG EARLY] shape_candidates: {cands}", file=__import__('sys').stderr)
+                else:
+                    print(f"[DEBUG EARLY] NO shape_candidates key!", file=__import__('sys').stderr)
+            
+            # Add explicit shape hint if candidates exist
+            shape_hint = ""
+            if isinstance(motion_context, dict) and motion_context.get('shape_candidates'):
+                candidates = motion_context['shape_candidates']
+                if candidates and len(candidates) > 0:
+                    top_shape = candidates[0]['shape']
+                    top_score = candidates[0]['score']
+                    # Map polygon to square for Gemini
+                    display_shape = 'square' if top_shape == 'polygon' else top_shape
+                    shape_hint = f"\n**GEOMETRIC ANALYSIS DETECTED: {display_shape.upper()} with score {top_score:.3f}**\nYou MUST use '{display_shape}' as interpreted_shape if this score >= 0.5."
+            
+            user_prompt = GEMINI_USER_PROMPT_TEMPLATE.format(
+                motion_context=motion_context_text,
+                shape_hint=shape_hint
+            )
             
             # Call Gemini WITH BACKOFF RETRY
             raw_text = self.generate_with_backoff([GEMINI_SYSTEM_PROMPT, user_prompt])
@@ -285,9 +312,45 @@ class GeminiInterpreter:
             # Extract JSON safely using regex (handles malformed output)
             parsed = extract_json(raw_text)
             
-            # Extract fields
-            result.interpreted_shape = parsed.get('interpreted_shape', 'unknown').lower()
-            result.shape_confidence = float(parsed.get('shape_confidence', 0.0))
+            # Extract fields from Gemini
+            gemini_shape = parsed.get('interpreted_shape', 'unknown').lower()
+            gemini_confidence = float(parsed.get('shape_confidence', 0.0))
+            
+            # Map polygon → square (Gemini may say "square" when we passed "polygon")
+            if gemini_shape == 'polygon':
+                gemini_shape = 'polygon'
+            
+            # Set initial result from Gemini
+            result.interpreted_shape = gemini_shape
+            result.shape_confidence = gemini_confidence
+            
+            # DEBUG: Show what Gemini returned
+            print(f"\n[DEBUG OVERRIDE] Gemini returned: shape='{gemini_shape}', confidence={gemini_confidence:.2f}", file=__import__('sys').stderr)
+            
+            # CRITICAL OVERRIDE LOGIC:
+            # If geometric detection found a high-confidence shape (>= 0.5),
+            # ALWAYS use it, regardless of what Gemini said
+            override_applied = False
+            if isinstance(motion_context, dict) and motion_context.get('shape_candidates'):
+                candidates = motion_context['shape_candidates']
+                print(f"[DEBUG OVERRIDE] Found {len(candidates)} shape candidates", file=__import__('sys').stderr)
+                
+                if candidates and len(candidates) > 0:
+                    top_shape = candidates[0]['shape']
+                    top_score = candidates[0]['score']
+                    print(f"[DEBUG OVERRIDE] Top geometric match: {top_shape} (score={top_score:.3f})", file=__import__('sys').stderr)
+                    
+                    # If geometric confidence is >= 0.5, it's DEFINITIVE
+                    if top_score >= 0.5:
+                        result.interpreted_shape = top_shape
+                        result.shape_confidence = max(gemini_confidence, 0.75)  # Boost confidence
+                        override_applied = True
+                        print(f"[OVERRIDE] Using geometric detection: {top_shape} with confidence {result.shape_confidence:.2f}", file=__import__('sys').stderr)
+            
+            if not override_applied:
+                print(f"[DEBUG OVERRIDE] No override needed. Using Gemini: {gemini_shape}", file=__import__('sys').stderr)
+            else:
+                print(f"[OVERRIDE COMPLETE] Final shape: {result.interpreted_shape}, confidence: {result.shape_confidence:.2f}", file=__import__('sys').stderr)
             
             motion_style = parsed.get('motion_style', {})
             result.speed = motion_style.get('speed', 'medium')

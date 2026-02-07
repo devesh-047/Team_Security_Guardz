@@ -961,15 +961,100 @@ def extract_motion_features(payload: dict) -> MotionFeatures:
     # Add deterministic geometry-based shape candidates for Gemini context
     try:
         geo_features = geometry_features.extract_motion_features(payload)
-        if geo_features.shape_scores:
-            f.shape_scores = {k: float(v) for k, v in geo_features.shape_scores.__dict__.items()}
+        if geo_features and geo_features.shape_scores:
+            # Get original scores
+            scores = geo_features.shape_scores
+            best_shape, best_score = scores.best_shape()
+            
+            # Only apply biases if geometric detection is uncertain (best score < 0.5)
+            # If geometry is confident, trust it!
+            if best_score < 0.5 and best_shape != 'unknown':
+                # Geometry is uncertain, apply motion-based biases
+                smoothness = descriptors.smoothness_score
+                closure = geo_features.geometry.closure_ratio if geo_features.geometry else 0.5
+                is_planar = descriptors.planarity_score > 0.8
+                
+                # Define thresholds - MORE NUANCED closure categories
+                high_smoothness = smoothness > 0.5
+                low_smoothness = smoothness <= 0.5
+                
+                # Closure categories (more granular)
+                very_closed = closure < 0.2   # Definitely closed shape
+                moderately_closed = 0.2 <= closure < 0.4  # Somewhat closed
+                ambiguous = 0.4 <= closure < 0.6  # Could be either
+                moderately_open = 0.6 <= closure < 0.8  # Somewhat open
+                very_open = closure >= 0.8  # Definitely open (line)
+                
+                # Apply biases based on smoothness + closure logic
+                if high_smoothness and very_open:
+                    # High smoothness + Very open = wave (2D) or line (1D)
+                    if is_planar:
+                        scores.wave *= 1.5
+                        scores.line *= 1.3
+                    else:
+                        scores.line *= 1.5
+                    scores.circle *= 0.5
+                    scores.polygon *= 0.7
+                    
+                elif low_smoothness and very_open:
+                    # Low smoothness + Very open = line (jagged)
+                    scores.line *= 1.8
+                    scores.wave *= 0.6
+                    scores.circle *= 0.4
+                    scores.polygon *= 0.6
+                    
+                elif low_smoothness and very_closed:
+                    # Low smoothness + Very closed = polygon
+                    scores.polygon *= 1.5
+                    scores.circle *= 0.5
+                    scores.line *= 0.4
+                    scores.wave *= 0.4
+                    
+                elif high_smoothness and very_closed:
+                    # High smoothness + Very closed = circle
+                    scores.circle *= 2.0
+                    scores.polygon *= 0.6
+                    scores.line *= 0.3
+                    scores.wave *= 0.5
+                
+                # For ambiguous/moderate cases, apply minimal bias
+                elif ambiguous or moderately_closed or moderately_open:
+                    # Don't aggressively bias - geometry is already uncertain
+                    # Just slightly boost based on corner count
+                    if geo_features.geometry.num_segments >= 2:
+                        scores.polygon *= 1.1  # Slight polygon boost if corners present
+                
+                print(f"[BIAS DEBUG] Applied biases (geometry was uncertain: {best_score:.3f})", file=sys.stderr)
+            else:
+                print(f"[BIAS DEBUG] Skipped biases (geometry confident: {best_shape}={best_score:.3f})", file=sys.stderr)
+            
+            # Get top candidates AFTER bias application (or without if skipped)
+            candidates_list = scores.top_candidates(5)
+            
+            # Filter out 'unknown' from candidates if other shapes have decent scores
+            filtered_candidates = [
+                (name, score) for name, score in candidates_list 
+                if name != 'unknown' or score > 0.5
+            ]
+            
+            # If we filtered everything out, keep at least top 3
+            if not filtered_candidates:
+                filtered_candidates = candidates_list[:3]
+            
+            # Store biased scores and candidates
+            f.shape_scores = {k: float(v) for k, v in scores.__dict__.items()}
             f.shape_candidates = [
                 {"shape": name, "score": float(score)}
-                for name, score in geo_features.shape_scores.top_candidates(3)
+                for name, score in filtered_candidates[:3]
             ]
-    except Exception:
+            
+            # DEBUG: Log final candidates
+            print(f"[SHAPE CANDIDATES DEBUG] {f.shape_candidates}", file=sys.stderr)
+    except Exception as e:
         # Geometry extraction is best-effort; keep pipeline robust
-        pass
+        import traceback
+        print(f"[GEOMETRY ERROR] {e}", file=sys.stderr)
+        traceback.print_exc(file=__import__('sys').stderr)
 
     return f
 

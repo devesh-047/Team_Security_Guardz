@@ -246,36 +246,100 @@ def _compute_shape_scores(geo):
     else:
         scores.circle = 0.25  # Very open path: low confidence
 
-    # LINE: Open path with high aspect ratio (elongated)
-    scores.line = geo.closure_ratio * (geo.aspect_ratio/5)
+    # LINE: Open path with few corners (straight motion)
+    # Don't over-rely on aspect ratio - IMU noise can make lines appear less elongated
+    if geo.closure_ratio > 0.4:  # Reasonably open path
+        # Base line score on openness
+        line_openness = min(1.0, (geo.closure_ratio - 0.3) / 0.5)  # Scale 0.3-0.8 → 0-1
+        
+        # Aspect helps but isn't critical (noise can reduce it)
+        if geo.aspect_ratio > 1.5:
+            aspect_factor = 1.0  # Good elongation
+        elif geo.aspect_ratio > 1.0:
+            aspect_factor = 0.7  # Acceptable
+        else:
+            aspect_factor = 0.4  # Nearly square, but still possible
+        
+        # Strong bonus if few/no corners (straight path)
+        if geo.num_segments == 0:
+            corner_factor = 1.2  # No corners = definitely line
+        elif geo.num_segments == 1:
+            corner_factor = 0.9  # 1 corner = mostly straight
+        else:
+            corner_factor = 0.6  # Multiple corners = less line-like
+        
+        scores.line = line_openness * aspect_factor * corner_factor * 0.9
+    else:
+        # Closed path: low line confidence
+        scores.line = geo.closure_ratio * (geo.aspect_ratio / 5)
 
-    # POLYGON: Closed/semi-closed path with 3-7 corners (square/triangle collapse)
-    if geo.closure_ratio < 0.5 and 3 <= geo.num_segments <= 7:
-        # Boost polygon when corners are detected, regardless of closure
-        count_bonus = math.exp(-((geo.num_segments - 4) / 2.8) ** 2)  # Peak at 4
-        aspect_bonus = math.exp(-((geo.aspect_ratio - 1.0) / 1.2) ** 2)
-        closure_bonus = max(0.6, 1.0 - geo.closure_ratio)  # Still prefer closed, but accept open
+    # POLYGON: Closed/semi-closed path with corners (square/triangle/rectangle)
+    # More forgiving: allow partially open polygons (user might not close perfectly)
+    if geo.closure_ratio < 0.65 and 2 <= geo.num_segments <= 7:
+        # Allow 2+ corners (2 corners might be a simplified square/rectangle)
+        # Peak scoring at 4 corners (square), but don't penalize 2-3 too much
+        if geo.num_segments == 2:
+            count_bonus = 0.6  # Increased for 2-corner rectangles
+        elif geo.num_segments >= 3:
+            count_bonus = math.exp(-((geo.num_segments - 4) / 2.8) ** 2)  # Peak at 4
+        else:
+            count_bonus = 0.3
+        
+        # CRITICAL FIX: Don't penalize high aspect ratios!
+        # Rectangles are valid polygons even with aspect=3.0+
+        # Only penalize extreme ratios (> 4.0) to avoid line confusion
+        if geo.aspect_ratio <= 4.0:
+            aspect_bonus = 0.85  # Accept all polygons up to 4:1 ratio
+        else:
+            aspect_bonus = max(0.3, math.exp(-((geo.aspect_ratio - 4.0) / 3.0) ** 2))
+        
+        # More gradual closure penalty: prefer closed but don't kill partially open
+        if geo.closure_ratio < 0.35:
+            closure_bonus = 1.0  # Well closed
+        elif geo.closure_ratio < 0.5:
+            closure_bonus = 0.8  # Moderately closed
+        else:
+            closure_bonus = 0.6  # Partially open, but still viable with corners
+        
         scores.polygon = count_bonus * aspect_bonus * closure_bonus * 1.2
     else:
         scores.polygon = 0.15
 
-    # WAVE/SPIRAL: Open path with moderate oscillation
-    # Suppress wave if corners are detected (means it's a polygon, not a wave)
-    open_factor = min(1.0, max(0.0, (geo.closure_ratio - 0.1) / 0.4))
-    corner_suppression = max(0.0, 1.0 - 0.25 * geo.num_segments)  # Kill wave if corners exist
-    scores.wave = open_factor * math.exp(-(geo.aspect_ratio-2)**2) * 0.6 * corner_suppression
+    # WAVE/SPIRAL: Open path with smooth oscillations (NOT corners!)
+    # Key distinction: waves are SMOOTH, polygons have CORNERS
+    open_factor = min(1.0, max(0.0, (geo.closure_ratio - 0.1) / 0.5))  # Open path
+    
+    # CRITICAL: Strong corner penalty - corners = polygon, not wave
+    # If corners detected, this is likely a polygon, not a smooth wave
+    if geo.num_segments == 0:
+        corner_penalty = 1.0  # No corners: full wave score
+    elif geo.num_segments == 1:
+        corner_penalty = 0.7  # 1 corner: might be U-shape or gentle wave
+    elif geo.num_segments == 2:
+        corner_penalty = 0.3  # 2 corners: probably polygon, but keep small wave chance
+    else:
+        corner_penalty = 0.1  # 3+ corners: definitely polygon, not wave
+    
+    # Boost wave for moderately elongated shapes (aspect 1.5-3.0)
+    # But not extreme elongation (>4.0 = likely line)
+    if 1.5 <= geo.aspect_ratio <= 3.5:
+        aspect_bonus = 1.0
+    else:
+        aspect_bonus = max(0.3, math.exp(-(geo.aspect_ratio-2.5)**2))
+    
+    scores.wave = open_factor * aspect_bonus * 0.7 * corner_penalty
 
     # UNKNOWN: Only increase if all scores are low or very ambiguous
     shape_scores = [scores.line, scores.circle, scores.polygon, scores.wave]
     max_score = max(shape_scores)
-    if max_score < 0.3:
-        # All scores are low: truly unknown
+    if max_score < 0.2:
+        # All scores are very low: truly unknown
         scores.unknown = 0.7
-    elif max_score < 0.5:
-        # Moderate confidence: slightly unknown
-        scores.unknown = 0.3
+    elif max_score < 0.35:
+        # Low confidence: moderately unknown
+        scores.unknown = 0.4
     else:
-        # High confidence in some shape: not unknown
+        # Decent confidence in some shape: not unknown
         scores.unknown = 0.0
 
     return scores
