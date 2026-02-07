@@ -237,15 +237,12 @@ class GeminiInterpreter:
         
         # Handle stationary motion
         if features.is_stationary:
-            concept = parsed.get("concept", {})
+            result.reasoning = "Minimal motion detected - creating abstract interpretation."
+            result.art_prompt = "abstract minimalist art, subtle textures, muted colors, contemplative"
 
-            result.reasoning = concept.get("rationale", "")
-            result.art_prompt = concept.get("image_prompt", "")
-
-            motion_style = parsed.get("motion_style", {})
-            result.energy = motion_style.get("energy", "medium")
-            result.emotion = motion_style.get("emotion", "neutral")
-            result.speed = motion_style.get("speed", "medium")
+            result.energy = "low"
+            result.emotion = "calm"
+            result.speed = "slow"
 
             # We no longer rely on Gemini for shape classification
             result.interpreted_shape = "abstract"
@@ -419,14 +416,30 @@ class GeminiInterpreter:
         """
         Fallback interpretation when Gemini is unavailable.
         Produces abstract art based on motion characteristics.
+        Respects shape_candidates from demo mode for deterministic output.
         """
         print("\n⚠️ FALLBACK MODE ACTIVATED (Gemini unavailable or malformed JSON)\n")
         
         result = GeminiInterpretation()
-        result.interpreted_shape = "unknown"
-        result.shape_confidence = 0.0
-        result.is_confident = False
-        result.is_abstract = True
+        
+        # Check if demo mode has provided a shape candidate with high confidence
+        if features.shape_candidates and len(features.shape_candidates) > 0:
+            top_candidate = features.shape_candidates[0]
+            if top_candidate.get('score', 0) >= 0.9:  # Demo mode sends 1.0
+                result.interpreted_shape = top_candidate.get('shape', 'unknown')
+                result.shape_confidence = top_candidate.get('score', 0.0)
+                result.is_confident = True
+                result.is_abstract = False
+            else:
+                result.interpreted_shape = "unknown"
+                result.shape_confidence = 0.0
+                result.is_confident = False
+                result.is_abstract = True
+        else:
+            result.interpreted_shape = "unknown"
+            result.shape_confidence = 0.0
+            result.is_confident = False
+            result.is_abstract = True
         
         # Derive style from features
         result.speed = features.energy_level
@@ -439,16 +452,43 @@ class GeminiInterpreter:
         else:
             result.emotion = "focused"
         
-        result.reasoning = (
-            f"Gemini API unavailable. Fallback interpretation based on "
-            f"motion features: {features.energy_level} energy, "
-            f"{features.direction_changes} direction changes, "
-            f"{features.smoothness:.1f} smoothness."
-        )
+        # Generate appropriate reasoning
+        if result.is_confident:
+            result.reasoning = (
+                f"Demo mode: Generating {result.interpreted_shape} artwork with "
+                f"{features.energy_level} energy, {features.smoothness:.1f} smoothness."
+            )
+        else:
+            result.reasoning = (
+                f"Gemini API unavailable. Fallback interpretation based on "
+                f"motion features: {features.energy_level} energy, "
+                f"{features.direction_changes} direction changes, "
+                f"{features.smoothness:.1f} smoothness."
+            )
         
-        result.art_prompt = self._generate_abstract_prompt(features, result.emotion)
+        result.art_prompt = self._generate_fallback_prompt(features, result)
         
         return result
+    
+    def _generate_fallback_prompt(self, features: MotionFeatures, result: GeminiInterpretation) -> str:
+        """Generate art prompt for fallback mode, supporting both shapes and abstract."""
+        
+        # Shape-specific prompts for demo mode
+        if result.is_confident and result.interpreted_shape != 'unknown':
+            shape = result.interpreted_shape
+            mood = result.emotion
+            energy = features.energy_level
+            
+            shape_prompts = {
+                'circle': f"A perfect circle rendered as art, {mood} mood, {energy} energy, smooth flowing curves, harmonious composition, sacred geometry, vibrant colors, digital art, high quality",
+                'polygon': f"A geometric polygon as abstract art, {mood} mood, {energy} energy, sharp angular edges, crystal structure, modern geometric design, bold colors, digital art, high quality",
+                'line': f"Dynamic linear forms as art, {mood} mood, {energy} energy, flowing directional energy, minimalist linear composition, movement through space, digital art, high quality",
+                'wave': f"Undulating wave patterns as art, {mood} mood, {energy} energy, rhythmic flowing motion, ocean-like fluidity, organic curves, dynamic colors, digital art, high quality"
+            }
+            
+            return shape_prompts.get(shape, self._generate_abstract_prompt(features, mood))
+        
+        return self._generate_abstract_prompt(features, result.emotion)
     
     def _generate_abstract_prompt(self, features: MotionFeatures, mood: str) -> str:
         """Generate an abstract art prompt from motion features."""

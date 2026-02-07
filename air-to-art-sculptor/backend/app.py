@@ -18,6 +18,7 @@ import numpy as np
 from datetime import datetime
 from flask import Flask, request, jsonify, render_template
 from flask_cors import CORS
+from werkzeug.exceptions import ClientDisconnected, BadRequest
 
 # Import simplified modules
 from .motion_processor import extract_motion_features, features_to_dict, MotionFeatures
@@ -84,7 +85,19 @@ def upload_motion():
     global latest_result
     
     try:
-        payload = request.get_json()
+        # Handle client disconnection gracefully (common with ESP8266)
+        try:
+            # Get raw data first to handle potential disconnection
+            raw_data = request.get_data(as_text=True)
+            if not raw_data:
+                return jsonify({"status": "error", "message": "Empty request body"}), 400
+            payload = json.loads(raw_data)
+        except (ClientDisconnected, BadRequest) as e:
+            logger.warning(f"⚠️ Client disconnected during upload: {e}")
+            return jsonify({"status": "error", "message": "Client disconnected"}), 400
+        except json.JSONDecodeError as e:
+            logger.warning(f"⚠️ Invalid JSON received: {e}")
+            return jsonify({"status": "error", "message": "Invalid JSON"}), 400
         
         if not payload:
             return jsonify({"status": "error", "message": "No JSON payload"}), 400
@@ -138,6 +151,10 @@ def upload_motion():
         
         latest_result = result
         return jsonify(to_serializable(result))
+    
+    except (ClientDisconnected, BadRequest) as e:
+        logger.warning(f"⚠️ Client error: {e}")
+        return jsonify({"status": "error", "message": "Client connection error"}), 400
         
     except Exception as e:
         logger.error(f"Error: {e}", exc_info=True)
@@ -152,9 +169,99 @@ def get_latest_result():
     return jsonify({"status": "waiting", "message": "No motion data yet"})
 
 
+@app.route('/demo_generate', methods=['POST'])
+def demo_generate():
+    """
+    Demo Mode: Bypass fake MPU data and directly inject semantic values.
+    
+    Accepts:
+        - shape: circle, line, polygon, wave, random
+        - emotion: energetic, gentle, calm, chaotic, neutral
+    
+    Directly populates MotionFeatures with semantic values instead of
+    physics-derived values, then feeds into existing Gemini pipeline.
+    """
+    global latest_result
+    
+    try:
+        # Get shape and emotion from request
+        data = request.get_json() or {}
+        selected_shape = data.get('shape', 'circle').lower()
+        selected_emotion = data.get('emotion', 'neutral').lower()
+        
+        logger.info(f"🎨 Demo generate: shape={selected_shape}, emotion={selected_emotion}")
+        
+        # Handle random shape
+        if selected_shape == 'random':
+            import random
+            selected_shape = random.choice(['circle', 'line', 'polygon', 'wave'])
+            logger.info(f"   → Random shape selected: {selected_shape}")
+        
+        # Map emotion to energy/smoothness values
+        emotion_mappings = {
+            'energetic': {'energy_level': 'high', 'smoothness': 0.4, 'color_intensity': 0.9, 'speed': 'fast'},
+            'gentle': {'energy_level': 'low', 'smoothness': 0.9, 'color_intensity': 0.5, 'speed': 'slow'},
+            'calm': {'energy_level': 'low', 'smoothness': 0.95, 'color_intensity': 0.4, 'speed': 'slow'},
+            'chaotic': {'energy_level': 'high', 'smoothness': 0.2, 'color_intensity': 0.85, 'speed': 'fast'},
+            'neutral': {'energy_level': 'medium', 'smoothness': 0.6, 'color_intensity': 0.6, 'speed': 'medium'}
+        }
+        
+        emotion_values = emotion_mappings.get(selected_emotion, emotion_mappings['neutral'])
+        
+        # Create MotionFeatures directly with semantic values (bypass MPU simulation)
+        features = MotionFeatures(
+            energy_level=emotion_values['energy_level'],
+            smoothness=emotion_values['smoothness'],
+            direction_changes=2 if selected_shape == 'polygon' else (0 if selected_shape == 'circle' else 1),
+            is_stationary=False,
+            is_planar=True,
+            shape_candidates=[{"shape": selected_shape, "score": 1.0}],
+            shape_scores={selected_shape: 1.0}
+        )
+        
+        logger.info(f"   → Features: energy={features.energy_level}, smoothness={features.smoothness:.2f}")
+        logger.info(f"   → Shape candidate: {selected_shape} (score=1.0)")
+        
+        # Use existing Gemini pipeline (NO PROMPT CHANGES)
+        interpretation = gemini.interpret(features)
+        
+        # Override emotion in interpretation to match user selection
+        interpretation.emotion = selected_emotion
+        interpretation.energy = emotion_values['energy_level']
+        interpretation.speed = emotion_values['speed']
+        
+        logger.info(f"   → Gemini interpretation: {interpretation.interpreted_shape}")
+        
+        # Generate image using existing pipeline
+        image_data = image_gen.generate(interpretation)
+        
+        logger.info("   ✓ Demo generation complete!")
+        
+        result = {
+            "status": "success",
+            "timestamp": datetime.now().isoformat(),
+            "device_id": f"demo_{selected_shape}_{selected_emotion}",
+            "demo_mode": True,
+            "selected_shape": selected_shape,
+            "selected_emotion": selected_emotion,
+            "motion_features": features_to_dict(features),
+            "interpretation": interpretation_to_dict(interpretation),
+            "generated_image": image_data,
+            "gemini_available": gemini.is_available,
+            "image_api_available": image_gen.is_available
+        }
+        
+        latest_result = result
+        return jsonify(to_serializable(result))
+        
+    except Exception as e:
+        logger.error(f"Demo generate error: {e}", exc_info=True)
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
 @app.route('/demo_motion', methods=['POST'])
 def demo_motion():
-    """Generate demo motion for testing without hardware."""
+    """Legacy demo motion endpoint - kept for backwards compatibility."""
     global latest_result
     
     motion_type = request.args.get('type', 'random')
