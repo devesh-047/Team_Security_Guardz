@@ -1,1 +1,1 @@
-web: python -m gunicorn app:app --bind 0.0.0.0:$PORT
+web: PATH=/opt/venv/bin:$PATH gunicorn app:app --bind 0.0.0.0:$PORT
