@@ -15,16 +15,17 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
 #include <WiFiClient.h>
+#include <WiFiClientSecure.h>
 #include <Wire.h>
 #include <ArduinoJson.h>
 
 // ==================== CONFIGURATION ====================
 
-const char* WIFI_SSID = "Realme Gt7";
-const char* WIFI_PASSWORD = "87655678";
+const char* WIFI_SSID = "Nothing";
+const char* WIFI_PASSWORD = "Nothing123";
 
 // Backend server - UPDATE THIS (set to host LAN IP)
-const char* BACKEND_URL = "http://172.20.151.235:5000/upload_motion";
+const char* BACKEND_URL = "https://ai-based-air-to-art-sculptor-production.up.railway.app/upload_motion";
 
 const uint8_t MPU6050_ADDR = 0x68;
 
@@ -465,7 +466,9 @@ bool sendToBackend() {
     return false;
   }
   
-  WiFiClient client;
+  WiFiClientSecure client;
+  client.setInsecure();  // Disable certificate validation
+  client.setTimeout(15000);  // 15 second SSL handshake timeout
   HTTPClient http;
   
   if (!http.begin(client, BACKEND_URL)) {
@@ -474,7 +477,7 @@ bool sendToBackend() {
   }
   
   http.addHeader("Content-Type", "application/json");
-  http.setTimeout(30000);
+  http.setTimeout(60000);  // 60 seconds for full request
   
   // Build JSON payload
   String payload = "{";
