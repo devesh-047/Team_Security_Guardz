@@ -1,44 +1,48 @@
 # Air-to-Art Sculptor
 
-> Transform hand motion in the air into interpreted generative artwork using physics-based motion reconstruction and semantic AI interpretation.
+> Transform hand motion in the air into interpreted generative artwork using AI-powered motion analysis and image generation.
 
-**This is NOT gesture recognition. This is motion intent interpretation.**
-
-![System Overview](docs/system-overview.png)
+**This is NOT gesture recognition. This is motion INTENT interpretation powered by Google Gemini.**
 
 ## Philosophy
 
-- **Motion → Geometry → Descriptors → Language → Art**
+- **Motion → Features → Gemini AI → Art Prompt → Generated Image**
 - Same motion may produce different outputs (this is a feature)
-- Physics informs meaning; AI interprets, not classifies
-- Ambiguity generates abstract art, never failure
+- No fixed gesture classification - AI interprets each motion uniquely
 - AI reasoning is always visible and explainable
+- Graceful handling of ambiguous motion
 
 ## System Architecture
 
 ```
-┌─────────────────┐     HTTP POST      ┌─────────────────────────────────────────────┐
-│   ESP8266       │ ──────────────────▶│              Flask Backend                  │
-│   + MPU6050     │    Raw IMU Data    │                                             │
-│                 │                    │  ┌─────────────┐  ┌──────────────────┐      │
-│  5-sec capture  │                    │  │   Motion    │  │      AI          │      │
-│  @ 20Hz         │                    │  │  Processor  │─▶│  Interpreter     │      │
-└─────────────────┘                    │  │             │  │                  │      │
-                                       │  │ • Filtering │  │ • Language Gen   │      │
-                                       │  │ • Physics   │  │ • Prompt Gen     │      │
-                                       │  │ • Features  │  │ • Image API      │      │
-                                       │  └─────────────┘  └──────────────────┘      │
-                                       │                            │                │
-                                       └────────────────────────────┼────────────────┘
+┌──────────────────────────┐     HTTP POST      ┌───────────────────────────────────────────┐
+│   ESP8266 + MPU6050      │ ──────────────────▶│          Flask Backend                    │
+│                          │    Raw IMU Data    │                                           │
+│  5-sec @ 20Hz            │                    │  ┌──────────────┐  ┌─────────────────┐   │
+│  Noise Filtering         │                    │  │   Motion     │  │    Gemini       │   │
+│  Oversampling & Median   │                    │  │   Processor  │─▶│   Interpreter   │   │
+└──────────────────────────┘                    │  │              │  │                 │   │
+                                                │  │  - Accel/    │  │  - Interpret    │   │
+                                                │  │    Gyro      │  │  - Generate     │   │
+                                                │  │  - Filtering │  │    Prompt       │   │
+                                                │  │  - Features  │  │  - Reasoning    │   │
+                                                │  └──────────────┘  └────────┬────────┘   │
+                                                │                             │            │
+                                                │  ┌──────────────────────────▼───────┐   │
+                                                │  │     Image Generator              │   │
+                                                │  │  (Stability AI / Placeholder)    │   │
+                                                │  └──────────────────────────────────┘   │
+                                                └───────────────────────────────────────────┘
                                                                     │
                                                                     ▼
-                                       ┌─────────────────────────────────────────────┐
-                                       │              Web Frontend                    │
-                                       │                                             │
-                                       │  • Motion Status         • AI Interpretation│
-                                       │  • Generated Artwork     • Art Prompt       │
-                                       │  • Reasoning Chain       • Descriptors      │
-                                       └─────────────────────────────────────────────┘
+                                                ┌───────────────────────────────────────────┐
+                                                │          Web Frontend                     │
+                                                │                                           │
+                                                │  • Real-time Motion Display   • Generated │
+                                                │  • Motion Features           │ Artwork    │
+                                                │  • Gemini Interpretation     • AI Prompt  │
+                                                │  • Reasoning Chain           • Status     │
+                                                └───────────────────────────────────────────┘
 ```
 
 ## Project Structure
@@ -47,20 +51,24 @@
 air-to-art-sculptor/
 ├── firmware/
 │   └── air_to_art_sculptor/
-│       └── air_to_art_sculptor.ino    # ESP8266 Arduino firmware
+│       ├── platformio.ini              # PlatformIO configuration
+│       └── src/
+│           └── main.cpp                # ESP8266 firmware with noise filtering
 │
 ├── backend/
 │   ├── app.py                          # Flask application
-│   ├── motion_processor.py             # Physics & signal processing
-│   ├── ai_interpreter.py               # Semantic interpretation
+│   ├── motion_processor.py             # IMU data processing & feature extraction
+│   ├── gemini_interpreter.py           # Google Gemini AI integration
+│   ├── image_generator.py              # Image generation (Stability AI)
+│   ├── motion_features.py              # Feature calculation utilities
 │   ├── requirements.txt                # Python dependencies
 │   ├── templates/
-│   │   └── index.html                  # Main UI template
+│   │   └── index.html                  # Web UI
 │   └── static/
 │       ├── css/
-│       │   └── style.css               # UI styling
+│       │   └── style.css
 │       └── js/
-│           └── app.js                  # Frontend logic
+│           └── app.js
 │
 └── README.md
 ```
@@ -88,187 +96,186 @@ air-to-art-sculptor/
 cd backend
 
 # Create virtual environment
-python -m venv venv
+python3 -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 
 # Install dependencies
 pip install -r requirements.txt
+```
 
-# Run the server
+### 2. Environment Configuration
+
+Create a `.env` file in the backend directory with your API keys:
+
+```bash
+# Google Gemini API (REQUIRED - for AI interpretation)
+GEMINI_API_KEY="your-gemini-api-key-here"
+
+# Stability AI (OPTIONAL - for image generation)
+# Get key from: https://platform.stability.ai/
+STABILITY_API_KEY="your-stability-ai-key-here"
+```
+
+**Getting Gemini API Key:**
+1. Go to [Google AI Studio](https://aistudio.google.com/app/apikeys)
+2. Click "Create API Key"
+3. Copy the key and paste into `.env` file
+
+**Getting Stability AI Key (Optional):**
+1. Sign up at [Stability AI Platform](https://platform.stability.ai/)
+2. Create an API key
+3. Add to `.env` file for real image generation
+
+### 3. Run Backend
+
+```bash
+# From backend directory with venv activated
 python app.py
 ```
 
 The server will start on `http://0.0.0.0:5000`
 
-### 2. Firmware Setup
+### 4. Firmware Setup
 
-1. **Install Arduino IDE** with ESP8266 board support
-   - Add to Board Manager URLs: `http://arduino.esp8266.com/stable/package_esp8266com_index.json`
-   - Install "ESP8266 by ESP8266 Community" from Board Manager
+#### Using PlatformIO (Recommended)
 
-2. **Install Required Libraries**
-   - Wire (built-in)
-   - ArduinoJson (install via Library Manager)
-   - ESP8266WiFi (included with board package)
-   - ESP8266HTTPClient (included with board package)
+1. **Install PlatformIO**
+   ```bash
+   pip install platformio
+   ```
 
-3. **Configure Firmware**
+2. **Configure WiFi & Backend URL**
    
-   Edit `firmware/air_to_art_sculptor/air_to_art_sculptor.ino`:
+   Edit `firmware/air_to_art_sculptor/src/main.cpp`:
    ```cpp
    const char* WIFI_SSID = "YOUR_WIFI_SSID";
    const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
    const char* BACKEND_URL = "http://YOUR_COMPUTER_IP:5000/upload_motion";
    ```
 
-4. **Upload to ESP8266**
-   - Select your board (NodeMCU 1.0 or Wemos D1 Mini)
-   - Select correct COM port
+3. **Build and Upload**
+   ```bash
+   cd firmware/air_to_art_sculptor
+   platformio run --target upload -e nodemcuv2
+   ```
+
+#### Using Arduino IDE (Alternative)
+
+1. **Install Board Support**
+   - Add to Board Manager URLs: `http://arduino.esp8266.com/stable/package_esp8266com_index.json`
+   - Install "ESP8266 by ESP8266 Community"
+
+2. **Install Libraries** (via Library Manager)
+   - ArduinoJson (v6.21.3+)
+   - Wire (built-in)
+   - ESP8266WiFi (included)
+   - ESP8266HTTPClient (included)
+
+3. **Configure and Upload**
+   - Edit WiFi credentials in `src/main.cpp`
+   - Select Board: "NodeMCU 1.0" or "WEMOS D1 Mini"
    - Upload
-
-### 3. Image Generation API (Optional)
-
-For real image generation, configure an API key:
-
-```bash
-# Stability AI
-export IMAGE_API_KEY="your-stability-ai-key"
-export IMAGE_API_URL="https://api.stability.ai/v1/generation/stable-diffusion-xl-1024-v1-0/text-to-image"
-```
-
-Without an API key, the system generates placeholder SVG images.
 
 ## Usage
 
 ### With Hardware
 
-1. Power on ESP8266 (it will connect to WiFi automatically)
-2. Open `http://localhost:5000` in your browser
-3. Hold the device and make a motion for 5 seconds
-4. Watch the AI interpret your motion and generate artwork
+1. Power on ESP8266 (connects to WiFi automatically)
+2. Open `http://YOUR_COMPUTER_IP:5000` in browser
+3. Hold device and make a motion for 5 seconds
+4. Watch Gemini interpret and generate artwork
 
 ### Demo Mode (No Hardware)
 
-1. Start the backend: `python app.py`
+1. Start backend: `python app.py`
 2. Open `http://localhost:5000`
-3. Click any demo button:
+3. Use demo buttons:
    - **Circular**: Smooth rotational motion
-   - **Linear**: Straight directional motion
+   - **Linear**: Straight movement
    - **Energetic**: Fast, dynamic bursts
-   - **Gentle**: Subtle, minimal motion
+   - **Gentle**: Subtle, smooth motion
    - **Random**: Chaotic patterns
 
 ## How It Works
 
-### 1. Motion Capture (Firmware)
+### 1. Motion Capture (ESP8266)
 
-The ESP8266 captures 5 seconds of IMU data at 20Hz:
-- Raw accelerometer (ax, ay, az)
-- Raw gyroscope (gx, gy, gz)
+Captures 5 seconds of IMU data at 20Hz with advanced noise filtering:
+- **4x Oversampling**: Read sensor 4 times per sample, average for stability
+- **Median Filter**: Reject outliers without blurring sharp motions
+- **Motion Detection**: Skip stationary periods to reduce noise
+- **Optimal DLPF Settings**: Hardware low-pass filter configured for human gesture bandwidth
 
-Data is sent as JSON to the backend. **No processing on device** - this keeps firmware simple and allows algorithm iteration.
-
-### 2. Noise Filtering (Backend)
-
-**A. Unit Conversion**
-```
-Accelerometer: raw → g → m/s² (16384 LSB/g for ±2g range)
-Gyroscope: raw → °/s → rad/s (131 LSB/(°/s) for ±250°/s range)
-```
-
-**B. Gravity Removal**
-```python
-# Exponential low-pass filter (α=0.1)
-gravity = α * current_accel + (1-α) * previous_gravity
-linear_accel = measured_accel - gravity
-```
-*Why α=0.1?* Time constant τ ≈ 0.5s allows gravity tracking while ignoring brief hand motions.
-
-**C. Temporal Smoothing**
-```python
-# 3-sample moving average at 20Hz = 150ms smoothing window
-# Matches human reaction time, preserves intentional motion
-smoothed = uniform_filter1d(accel, size=3)
+Data sent as JSON to backend with raw readings:
+```json
+{
+  "samples": [
+    {"ax": 123, "ay": -456, "az": 16384, "gx": 10, "gy": -5, "gz": 2},
+    ...
+  ]
+}
 ```
 
-**D. Drift Control**
-```python
-# Velocity damping (0.98 per sample)
-velocity *= 0.98
+### 2. Motion Processing (Backend)
 
-# Zero-velocity update when stationary
-if accel_magnitude < threshold:
-    velocity *= 0.8
-```
-*Why 0.98?* Velocity halves in ~1.7 seconds, matching typical gesture duration.
+**Signal Processing Pipeline:**
+- Calibrate accelerometer readings (convert to m/s²)
+- Remove gravity using exponential filter
+- Apply temporal smoothing
+- Integrate to get velocity and position
+- Normalize trajectories
 
-### 3. Physics Reconstruction
+**Feature Extraction:**
+- Path geometry (length, efficiency, bounding box)
+- Curvature analysis (mean, max, variance)
+- Closure detection (open vs closed)
+- Speed profile (mean, max, variance)
+- Energy calculation
+- Smoothness scoring
+- Symmetry detection
+- Dimensionality (linear/planar/3D)
+- Rhythm regularity
 
-```
-acceleration → velocity → position (trapezoidal integration)
-↓
-Normalize scale, center at origin
-↓
-PCA for dimensionality detection (linear/planar/volumetric)
-```
+### 3. AI Interpretation (Gemini)
 
-### 4. Feature Extraction
-
-Continuous descriptors (NOT discrete labels):
-- **Path Geometry**: length, displacement, efficiency, bounding box
-- **Curvature**: mean, max, variance
-- **Closure**: open vs closed (0-1 ratio)
-- **Direction Changes**: count, intensity
-- **Speed Profile**: mean, max, variance, acceleration
-- **Energy**: total kinetic, burst count
-- **Smoothness**: score (0=jerky, 1=smooth), jerk magnitude
-- **Symmetry**: approximate score
-- **Dimensionality**: 1=linear, 2=planar, 3=volumetric
-- **Rhythm**: regularity score
-
-### 5. AI Interpretation
-
-Descriptors are converted to natural language:
+Sends motion features to Google Gemini with structured prompt:
 
 ```
-"The motion is flowing and cyclical with highly curved trajectories. 
-The energy feels dynamic. There's a rhythmic quality to the movement. 
-Overall, the motion expresses something celebratory and playful."
+Interpret this motion data and describe what you perceive:
+- Path geometry: [features]
+- Speed profile: [features]
+- Energy level: [features]
+... (comprehensive feature set)
+
+Respond with:
+1. Interpretation (what the motion expresses)
+2. Confidence level
+3. Abstract art prompt for image generation
 ```
 
-Then to an art prompt:
+Gemini returns:
+- Semantic interpretation (what the motion conveys)
+- Abstract art prompt (detailed, creative description)
+- Confidence score
+- Reasoning chain
 
-```
-"abstract expressionist digital artwork, color palette of deep crimson 
-and golden yellow, featuring swirling forms and spirals, radiant 
-luminous atmosphere with upward energy, flowing organic brushstrokes, 
-rhythmic repeating visual motifs, highly detailed, professional quality"
-```
+### 4. Image Generation
 
-### 6. Art Generation
-
-The prompt is sent to an image generation API (Stability AI, DALL-E, etc.) or generates a placeholder SVG.
+Uses the Gemini-generated prompt with Stability AI to create artwork.
+Falls back to placeholder SVG if image API unavailable.
 
 ## API Reference
 
 ### POST /upload_motion
 
-Receive motion data from ESP8266.
+Process motion data from ESP8266 or demo.
 
 **Request:**
 ```json
 {
   "device_id": "esp8266_001",
-  "capture_duration_ms": 5000,
-  "sample_rate_hz": 20,
-  "sample_count": 100,
-  "config": {
-    "accel_sensitivity": 16384,
-    "gyro_sensitivity": 131
-  },
   "samples": [
-    {"ax": 123, "ay": -456, "az": 16384, "gx": 10, "gy": -5, "gz": 2},
-    ...
+    {"ax": 123, "ay": -456, "az": 16384, "gx": 10, "gy": -5, "gz": 2}
   ]
 }
 ```
@@ -277,14 +284,16 @@ Receive motion data from ESP8266.
 ```json
 {
   "status": "success",
-  "timestamp": "2026-01-22T10:30:00",
-  "motion_descriptors": { ... },
+  "timestamp": "2026-02-08T10:30:00",
+  "motion_features": {
+    "path_length": 2.45,
+    "curvature_mean": 0.18,
+    "speed_mean": 0.52
+  },
   "ai_interpretation": {
-    "interpretation": "The motion is...",
-    "art_prompt": "abstract expressionist...",
-    "confidence": 0.85,
-    "is_abstract": false,
-    "reasoning_chain": "..."
+    "interpretation": "Flowing, expressive motion with rhythmic quality...",
+    "art_prompt": "Abstract digital artwork with flowing forms...",
+    "confidence": 0.92
   },
   "generated_image": "data:image/png;base64,..."
 }
@@ -292,87 +301,96 @@ Receive motion data from ESP8266.
 
 ### POST /demo_motion?type={type}
 
-Generate demo motion data.
+Generate demo motion without hardware.
 
-Types: `circular`, `linear`, `energetic`, `gentle`, `random`
+**Types:** `circular`, `linear`, `energetic`, `gentle`, `random`
 
 ### GET /latest_result
 
-Get the most recent processing result.
+Retrieve most recent processing result.
 
 ### GET /health
 
 Health check endpoint.
 
-## Failure Handling
-
-- **Low confidence motion** → Abstract art mode
-- **Insufficient samples** → Graceful error message
-- **Image API failure** → SVG placeholder generation
-- **Network issues** → Automatic retry
-
-**The system NEVER outputs "unknown gesture" or crashes. Every motion produces meaningful art.**
-
 ## Configuration
 
-### Firmware (`air_to_art_sculptor.ino`)
+### Firmware (main.cpp)
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `CAPTURE_DURATION_MS` | 5000 | Capture window |
-| `SAMPLE_INTERVAL_MS` | 50 | Sample rate (20Hz) |
-| `INTER_CAPTURE_DELAY_MS` | 3000 | Wait between captures |
+| `CAPTURE_DURATION_MS` | 5000 | Capture window (ms) |
+| `SAMPLE_INTERVAL_MS` | 50 | Sample interval (20Hz) |
+| `OVERSAMPLE_COUNT` | 4 | Oversampling factor |
+| `MEDIAN_WINDOW_SIZE` | 3 | Median filter window |
+| `MOTION_THRESHOLD` | 800 | Motion detection threshold |
 
-### Backend (`motion_processor.py`)
+### Backend (Environment Variables)
 
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `gravity_alpha` | 0.1 | Gravity filter constant |
-| `smoothing_window` | 3 | Moving average window |
-| `velocity_damping` | 0.98 | Drift control factor |
-| `zero_velocity_threshold` | 0.3 | Stationary detection (m/s²) |
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `GEMINI_API_KEY` | Yes | Google Gemini API key |
+| `STABILITY_API_KEY` | No | Stability AI key (for real images) |
+| `FLASK_ENV` | No | Set to 'development' for debug mode |
 
 ## Troubleshooting
 
 ### ESP8266 Issues
 
-**"WiFi Connection Failed"**
-- Verify SSID and password
+**WiFi Connection Failed**
+- Verify SSID and password in source code
 - Ensure 2.4GHz network (ESP8266 doesn't support 5GHz)
-- Check serial monitor for debug output
+- Check router MAC filtering isn't blocking ESP8266
 
-**"MPU6050 Not Detected"**
+**MPU6050 Not Detected**
 - Verify I2C wiring (SDA/SCL not swapped)
-- Check MPU6050 address (0x68 default, 0x69 if AD0 is HIGH)
-- Ensure 3.3V power (not 5V on VCC)
+- Check MPU6050 address: 0x68 (default) or 0x69 (if AD0 pulled HIGH)
+- Ensure 3.3V power (not 5V on VCC pin)
+- Use serial monitor to debug I2C issues
+
+**Upload Fails**
+- Verify correct board selected (NodeMCU 1.0 or WEMOS D1 Mini)
+- Try different COM port
+- Hold GPIO0 to GND while uploading (some boards)
 
 ### Backend Issues
 
-**"Module not found"**
-- Ensure virtual environment is activated
-- Run `pip install -r requirements.txt`
+**Module Import Errors**
+- Activate virtual environment: `source venv/bin/activate`
+- Reinstall dependencies: `pip install -r requirements.txt`
 
-**"Image generation failed"**
-- Check IMAGE_API_KEY is set
-- System will fall back to SVG placeholders
+**Gemini API Errors**
+- Verify `GEMINI_API_KEY` is set correctly in `.env`
+- Check key has GenAI API enabled in Google Cloud Console
+- Ensure `.env` file is in backend directory
+
+**Image Generation Not Working**
+- System falls back to placeholder SVGs (this is normal)
+- Optional: Add `STABILITY_API_KEY` for real images
+- Check API key has sufficient credits
 
 ### General
 
-**"Results look similar"**
-- This is expected! The system has intentional randomness
-- Try more varied motion types
+**Motion Looks Flat/Boring**
+- Try more varied motions (circular, figure-8, jabbing)
+- Ensure MPU6050 is properly calibrated
 - Check motion confidence in UI
+
+**Different Results for Same Motion**
+- This is intentional! Gemini adds semantic variation
+- Motion features are interpreted, not matched
 
 ## License
 
-MIT License - See LICENSE file
+MIT License
 
 ## Acknowledgments
 
-- MPU6050 library documentation
-- Stability AI for image generation API
-- Flask team for the excellent web framework
+- Google Generative AI team for Gemini API
+- Stability AI for image generation
+- ESPHome/PlatformIO teams
+- Flask framework
 
 ---
 
-**Remember: This is motion INTENT interpretation, not gesture recognition.**
+**Remember: This is motion INTENT interpretation, not classification. Every motion is unique and generates unique art.**

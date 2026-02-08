@@ -407,6 +407,86 @@ body {
     pointer-events: none;
 }
 
+/* ==================== TRAJECTORY CANVAS ==================== */
+
+.trajectory-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 10;
+}
+
+.trajectory-canvas.hidden {
+    display: none;
+}
+
+/* Debug Overlay */
+.debug-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 20;
+    background: rgba(0, 0, 0, 0.7);
+}
+
+.debug-overlay.hidden {
+    display: none;
+}
+
+.debug-info {
+    position: absolute;
+    bottom: 8px;
+    left: 8px;
+    right: 8px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    color: #0f0;
+    background: rgba(0, 0, 0, 0.8);
+    padding: 8px;
+    border-radius: 4px;
+    max-height: 100px;
+    overflow-y: auto;
+}
+
+/* Debug Toggle Button */
+.debug-toggle {
+    position: absolute;
+    bottom: -40px;
+    right: 0;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    padding: 6px 12px;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    transition: all var(--transition-fast);
+}
+
+.debug-toggle:hover {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+}
+
+.debug-toggle.active {
+    background: var(--accent-primary);
+    color: white;
+    border-color: var(--accent-primary);
+}
+
+.debug-icon {
+    font-size: 1rem;
+}
+
 /* ==================== INTERPRETATION PANEL ==================== */
 
 .interpretation-content {
@@ -428,10 +508,10 @@ body {
     font-style: italic;
 }
 
-.abstract-badge {
+/* Mode Badges */
+.mode-badge {
     display: inline-block;
     padding: var(--space-xs) var(--space-sm);
-    background: var(--accent-secondary);
     color: white;
     font-size: 0.7rem;
     font-weight: 600;
@@ -439,6 +519,34 @@ body {
     margin-bottom: var(--space-sm);
     text-transform: uppercase;
     letter-spacing: 0.5px;
+}
+
+.abstract-badge {
+    background: var(--accent-secondary);
+}
+
+.shape-badge {
+    background: var(--status-complete);
+}
+
+.partial-badge {
+    background: var(--status-recording);
+}
+
+/* No Motion Message */
+.no-motion-message {
+    text-align: center;
+    padding: var(--space-xl);
+    color: var(--text-muted);
+}
+
+.no-motion-message p {
+    margin-bottom: var(--space-sm);
+}
+
+.no-motion-message .hint {
+    font-size: 0.85rem;
+    font-style: italic;
 }
 
 /* Confidence Meter */

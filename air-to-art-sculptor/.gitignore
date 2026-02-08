@@ -1,0 +1,6 @@
+firmware/air-to-art-sculptor/.pio/
+.env
+backend/venv/
+backend/__pycache__/
+firmware/air-to-art-sculptor/.vscode/ 
+.vscode/

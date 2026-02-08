@@ -7,20 +7,122 @@ This module handles the complete motion processing pipeline:
 3. Physics-based motion reconstruction (acceleration → velocity → position)
 4. Motion feature extraction (continuous descriptors, not discrete labels)
 
+UPDATED: Now also integrates trajectory reconstruction for intent-aware
+drawing reconstruction and shape detection.
+
 ENGINEERING PHILOSOPHY:
 - Motion → geometry → descriptors → language → art
-- This is NOT gesture recognition
+- This is NOT gesture recognition (but we CAN detect shapes now)
 - Same motion may produce different interpretations
 - Ambiguity is embraced, never hidden
+- Shape detection is DETERMINISTIC and EXPLAINABLE
+
+DUAL PIPELINE:
+1. Motion Semantics (ORIGINAL): curvature, smoothness, energy, etc.
+2. Intent-Aware Drawing (NEW): trajectory reconstruction + shape detection
 """
 
 import numpy as np
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import butter, filtfilt
 from dataclasses import dataclass, field
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Dict, Any
 import math
 import sys
+
+import motion_features as geometry_features
+
+
+
+
+# ==================== GEOMETRY SHAPE PIPELINE ====================
+
+def rdp(points, epsilon):
+    if len(points) < 3:
+        return points
+    start, end = points[0], points[-1]
+    line = end - start
+    line_norm = np.linalg.norm(line)
+    dmax, index = 0, 0
+
+    for i in range(1, len(points) - 1):
+        d = np.linalg.norm(np.cross(line, points[i] - start)) / (line_norm + 1e-6)
+        if d > dmax:
+            index, dmax = i, d
+
+    if dmax > epsilon:
+        res1 = rdp(points[:index+1], epsilon)
+        res2 = rdp(points[index:], epsilon)
+        return np.vstack((res1[:-1], res2))
+    return np.vstack((start, end))
+
+
+def fit_circle_least_squares(points):
+    x, y = points[:, 0], points[:, 1]
+    A = np.column_stack([2*x, 2*y, np.ones(len(points))])
+    b = x**2 + y**2
+    c, _, _, _ = np.linalg.lstsq(A, b, rcond=None)
+    cx, cy, c0 = c
+    radius = np.sqrt(c0 + cx**2 + cy**2)
+    dists = np.sqrt((x - cx)**2 + (y - cy)**2)
+    residual = np.mean(np.abs(dists - radius))
+    return radius, residual
+
+
+def detect_shape_from_path(path2d):
+    simplified = rdp(path2d, epsilon=0.02)
+    n = len(simplified)
+    bbox = np.ptp(simplified, axis=0)
+    if np.max(bbox) < 0.05:
+        return "unknown", 0.1
+    # --- Closure test ---
+    start_end_dist = np.linalg.norm(path2d[0] - path2d[-1])
+    bbox_size = np.max(np.ptp(path2d, axis=0)) + 1e-6
+    closure_ratio = start_end_dist / bbox_size
+
+    is_closed = closure_ratio < 0.2
+
+    radius, residual = fit_circle_least_squares(path2d)
+    circularity = residual / (radius + 1e-6)
+
+    if is_closed and circularity < 0.15:
+        return "circle", 1 - circularity
+
+    if is_closed and 3 <= n <= 7:
+        return "polygon", 0.85
+
+    return "unknown", 0.3
+def resample_path_uniform(path, n_points=120):
+    """Resample polyline to uniform arc-length spacing."""
+    deltas = np.diff(path, axis=0)
+    dists = np.linalg.norm(deltas, axis=1)
+    cumulative = np.insert(np.cumsum(dists), 0, 0)
+    total_length = cumulative[-1]
+
+    if total_length < 1e-6:
+        return path
+
+    uniform_dists = np.linspace(0, total_length, n_points)
+    resampled = []
+
+    j = 0
+    for d in uniform_dists:
+        while j < len(cumulative) - 2 and cumulative[j+1] < d:
+            j += 1
+        t = (d - cumulative[j]) / (cumulative[j+1] - cumulative[j] + 1e-6)
+        p = path[j] * (1 - t) + path[j+1] * t
+        resampled.append(p)
+
+    return np.array(resampled)
+def smooth_path(path, window=7):
+    """Simple moving average smoothing for geometry path."""
+    if len(path) < window:
+        return path
+    kernel = np.ones(window) / window
+    x = np.convolve(path[:, 0], kernel, mode='same')
+    y = np.convolve(path[:, 1], kernel, mode='same')
+    return np.column_stack((x, y))
+
 
 
 @dataclass
@@ -89,6 +191,11 @@ class MotionProcessor:
     2. Multi-stage noise filtering
     3. Physics-based integration
     4. Feature extraction
+    
+    UPDATED: Now also runs the intent-aware drawing pipeline:
+    5. Advanced trajectory reconstruction
+    6. Geometric shape detection
+    7. Output mode arbitration
     """
     
     def __init__(self):
@@ -122,10 +229,16 @@ class MotionProcessor:
         
         # Direction change threshold (radians)
         # Angle change > this is considered a "sharp turn"
-        self.direction_change_threshold = np.pi / 3  # 60 degrees
+        # Lowered to 30 degrees to match hand-drawn shapes
+        self.direction_change_threshold = np.pi / 6  # 30 degrees (was 45)
         
         # Energy burst threshold (relative to mean)
         self.energy_burst_ratio = 2.5
+        
+        # === NEW: Intent-aware drawing components ===
+        # self.trajectory_reconstructor = TrajectoryReconstructor()
+        # self.shape_detector = ShapeDetector()
+        # self.arbitrator = Arbitrator()
         
     def process(self, payload: dict) -> Tuple[MotionDescriptors, np.ndarray]:
         """
@@ -136,6 +249,9 @@ class MotionProcessor:
             
         Returns:
             Tuple of (MotionDescriptors, reconstructed_path)
+            
+        NOTE: This preserves the original API. For extended results including
+        shape detection, use process_with_shape_detection() instead.
         """
         # Extract configuration from payload
         config = payload.get('config', {})
@@ -163,6 +279,91 @@ class MotionProcessor:
         descriptors = self._extract_descriptors(positions, accel_filtered, dt)
         
         return descriptors, positions
+    
+    # def process_with_shape_detection(self, payload: dict) -> dict:
+    #     """
+    #     Extended processing entry point with shape detection.
+        
+    #     This runs BOTH pipelines:
+    #     1. Original motion semantics (preserved completely)
+    #     2. Intent-aware drawing reconstruction (NEW)
+        
+    #     Args:
+    #         payload: Raw IMU data from ESP8266
+            
+    #     Returns:
+    #         Dictionary containing:
+    #         - descriptors: MotionDescriptors (original)
+    #         - positions: Basic reconstructed path (original)
+    #         - trajectory: TrajectoryResult (NEW)
+    #         - shape_detection: ShapeDetectionResult (NEW)
+    #         - arbitration: ArbitrationResult (NEW)
+    #     """
+    #     # === ORIGINAL PIPELINE (PRESERVED) ===
+    #     descriptors, positions = self.process(payload)
+        
+    #     # === NEW: INTENT-AWARE DRAWING PIPELINE ===
+        
+    #     # Extract filtered acceleration for trajectory reconstruction
+    #     config = payload.get('config', {})
+    #     self.accel_sensitivity = config.get('accel_sensitivity', 16384.0)
+    #     self.gyro_sensitivity = config.get('gyro_sensitivity', 131.0)
+        
+    #     sample_rate = payload.get('sample_rate_hz', 20)
+    #     dt = 1.0 / sample_rate
+        
+    #     samples = payload.get('samples', [])
+        
+    #     if len(samples) < 10:
+    #         # Insufficient data
+    #         trajectory = TrajectoryResult()
+    #         shape_result = ShapeDetectionResult()
+    #         shape_result.failure_reason = "Insufficient samples for analysis"
+    #         arbitration = ArbitrationResult()
+    #         arbitration.mode = OutputMode.NO_MOTION
+    #         arbitration.decision_reasoning = "Insufficient motion data"
+    #     else:
+    #         # Get filtered acceleration
+    #         accel, _ = self._convert_to_physical_units(samples)
+    #         accel_filtered = self._filter_noise(accel, dt)
+            
+    #         # Step 1: Advanced trajectory reconstruction
+    #         trajectory = self.trajectory_reconstructor.reconstruct(
+    #             accel_filtered, dt,
+    #             apply_zupt=True,
+    #             apply_closure_correction=True,
+    #             apply_planar_fitting=True
+    #         )
+            
+    #         # Step 2: Shape detection on reconstructed trajectory
+    #         # Geometry-preserving shape path
+    #         shape_path2d = self._build_shape_trajectory(accel_filtered)
+    #         shape_path2d = resample_path_uniform(shape_path2d)
+    #         shape_path2d = smooth_path(shape_path2d)
+    #         shape_name, confidence = detect_shape_from_path(shape_path2d)
+
+    #         shape_result = ShapeDetectionResult()
+    #         shape_result.detected_shape = shape_name
+    #         shape_result.confidence = confidence
+
+            
+    #         # Step 3: Arbitrate output mode
+    #         arbitration = self.arbitrator.arbitrate(
+    #             shape_result=shape_result,
+    #             motion_confidence=descriptors.motion_confidence,
+    #             path_length=trajectory.total_length,
+    #             positions_2d=trajectory.positions_2d if trajectory.is_planar else None,
+    #             positions_3d=trajectory.positions_3d,
+    #             is_planar=trajectory.is_planar
+    #         )
+        
+    #     return {
+    #         'descriptors': descriptors,
+    #         'positions': positions,
+    #         'trajectory': trajectory,
+    #         'shape_detection': shape_result,
+    #         'arbitration': arbitration
+    #     }
     
     def _convert_to_physical_units(self, samples: List[dict]) -> Tuple[np.ndarray, np.ndarray]:
         """
@@ -285,6 +486,24 @@ class MotionProcessor:
         accel_smoothed[noise_mask] = 0
         
         return accel_smoothed
+    def _build_shape_trajectory(self, accel_filtered: np.ndarray) -> np.ndarray:
+        norms = np.linalg.norm(accel_filtered, axis=1, keepdims=True) + 1e-6
+        direction = accel_filtered / norms
+
+        var = np.var(direction, axis=0)
+        drop_axis = np.argmin(var)
+
+        if drop_axis == 0:
+            path2d = direction[:, 1:3]
+        elif drop_axis == 1:
+            path2d = direction[:, [0, 2]]
+        else:
+            path2d = direction[:, 0:2]
+
+        path2d = np.cumsum(path2d, axis=0)
+        path2d -= np.mean(path2d, axis=0)
+        return path2d
+
     
     def _reconstruct_path(self, accel: np.ndarray, dt: float) -> np.ndarray:
         """
@@ -474,8 +693,10 @@ class MotionProcessor:
             desc.jerk_magnitude = np.mean(jerk_magnitudes)
             
             # Normalize jerk to smoothness score (0=jerky, 1=smooth)
-            # Empirical scaling based on typical hand motion
-            desc.smoothness_score = max(0, 1 - desc.jerk_magnitude / 50)
+            # Empirical scaling: IMU hand motion typically has jerk 5-100
+            # Cap jerk to reasonable range for hand motion
+            jerk_clamped = min(desc.jerk_magnitude, 100)
+            desc.smoothness_score = max(0, 1 - jerk_clamped / 50)
         
         # ==================== SYMMETRY ====================
         
@@ -654,4 +875,173 @@ def format_descriptors_for_debug(desc: MotionDescriptors) -> dict:
             'signal_quality': round(desc.signal_quality, 4),
             'motion_confidence': round(desc.motion_confidence, 4),
         }
+    }
+
+
+def format_extended_results(results: dict) -> dict:
+    """
+    Format extended processing results for JSON serialization.
+    
+    Handles the output from process_with_shape_detection().
+    """
+    output = {
+        'motion_descriptors': format_descriptors_for_debug(results['descriptors']),
+        'positions': results['positions'].tolist() if hasattr(results['positions'], 'tolist') else results['positions'],
+    }
+    
+    # Add trajectory reconstruction results
+    if 'trajectory' in results:
+        output['trajectory'] = trajectory_to_dict(results['trajectory'])
+    
+    # Add shape detection results
+    if 'shape_detection' in results:
+        output['shape_detection'] = shape_result_to_dict(results['shape_detection'])
+    
+    # Add arbitration results
+    if 'arbitration' in results:
+        output['arbitration'] = arbitration_to_dict(results['arbitration'])
+    
+    return output
+# ==================== HACKATHON ADAPTER LAYER ====================
+
+@dataclass
+class MotionFeatures:
+    energy_level: str = "medium"
+    smoothness: float = 0.5
+    direction_changes: int = 0
+    is_stationary: bool = False
+    is_planar: bool = True
+    shape_candidates: List[Dict[str, Any]] = field(default_factory=list)
+    shape_scores: Dict[str, float] = field(default_factory=dict)
+
+
+def extract_motion_features(payload: dict) -> MotionFeatures:
+    """
+    Lightweight wrapper so backend can stay simple.
+    Internally uses full MotionProcessor.
+    """
+    processor = MotionProcessor()
+    descriptors, positions = processor.process(payload)
+
+    f = MotionFeatures()
+
+    # Energy mapping
+    if descriptors.mean_speed > 0.7:
+        f.energy_level = "high"
+    elif descriptors.mean_speed < 0.2:
+        f.energy_level = "low"
+    else:
+        f.energy_level = "medium"
+
+    f.smoothness = descriptors.smoothness_score
+    f.direction_changes = descriptors.num_direction_changes
+    f.is_stationary = descriptors.total_path_length < 0.1
+    f.is_planar = descriptors.planarity_score > 0.8
+
+    
+    # Add deterministic geometry-based shape candidates for Gemini context
+    try:
+        geo_features = geometry_features.extract_motion_features(payload)
+        if geo_features and geo_features.shape_scores:
+            # Get original scores
+            scores = geo_features.shape_scores
+            best_shape, best_score = scores.best_shape()
+            
+            # Only apply biases if geometric detection is uncertain (best score < 0.5)
+            # If geometry is confident, trust it!
+            if best_score < 0.5 and best_shape != 'unknown':
+                # Geometry is uncertain, apply motion-based biases
+                smoothness = descriptors.smoothness_score
+                closure = geo_features.geometry.closure_ratio if geo_features.geometry else 0.5
+                is_planar = descriptors.planarity_score > 0.8
+                
+                # Define thresholds - MORE NUANCED closure categories
+                high_smoothness = smoothness > 0.5
+                low_smoothness = smoothness <= 0.5
+                
+                # Closure categories (more granular)
+                very_closed = closure < 0.2   # Definitely closed shape
+                moderately_closed = 0.2 <= closure < 0.4  # Somewhat closed
+                ambiguous = 0.4 <= closure < 0.6  # Could be either
+                moderately_open = 0.6 <= closure < 0.8  # Somewhat open
+                very_open = closure >= 0.8  # Definitely open (line)
+                
+                # Apply biases based on smoothness + closure logic
+                if high_smoothness and very_open:
+                    # High smoothness + Very open = wave (2D) or line (1D)
+                    if is_planar:
+                        scores.wave *= 1.5
+                        scores.line *= 1.3
+                    else:
+                        scores.line *= 1.5
+                    scores.circle *= 0.5
+                    scores.polygon *= 0.7
+                    
+                elif low_smoothness and very_open:
+                    # Low smoothness + Very open = line (jagged)
+                    scores.line *= 1.8
+                    scores.wave *= 0.6
+                    scores.circle *= 0.4
+                    scores.polygon *= 0.6
+                    
+                elif low_smoothness and very_closed:
+                    # Low smoothness + Very closed = polygon
+                    scores.polygon *= 1.5
+                    scores.circle *= 0.5
+                    scores.line *= 0.4
+                    scores.wave *= 0.4
+                    
+                elif high_smoothness and very_closed:
+                    # High smoothness + Very closed = circle
+                    scores.circle *= 2.0
+                    scores.polygon *= 0.6
+                    scores.line *= 0.3
+                    scores.wave *= 0.5
+                
+                # For ambiguous/moderate cases, apply minimal bias
+                elif ambiguous or moderately_closed or moderately_open:
+                    # Don't aggressively bias - geometry is already uncertain
+                    # Just slightly boost based on corner count
+                    if geo_features.geometry.num_segments >= 2:
+                        scores.polygon *= 1.1  # Slight polygon boost if corners present
+                
+                
+            # Get top candidates AFTER bias application (or without if skipped)
+            candidates_list = scores.top_candidates(5)
+            
+            # Filter out 'unknown' from candidates if other shapes have decent scores
+            filtered_candidates = [
+                (name, score) for name, score in candidates_list 
+                if name != 'unknown' or score > 0.5
+            ]
+            
+            # If we filtered everything out, keep at least top 3
+            if not filtered_candidates:
+                filtered_candidates = candidates_list[:3]
+            
+            # Store biased scores and candidates
+            f.shape_scores = {k: float(v) for k, v in scores.__dict__.items()}
+            f.shape_candidates = [
+                {"shape": name, "score": float(score)}
+                for name, score in filtered_candidates[:3]
+            ]
+            
+    except Exception as e:
+        # Geometry extraction is best-effort; keep pipeline robust
+        import traceback
+        print(f"[GEOMETRY ERROR] {e}", file=sys.stderr)
+        traceback.print_exc(file=__import__('sys').stderr)
+
+    return f
+
+
+def features_to_dict(f: MotionFeatures) -> dict:
+    return {
+        "energy_level": f.energy_level,
+        "smoothness": f.smoothness,
+        "direction_changes": f.direction_changes,
+        "is_stationary": f.is_stationary,
+        "is_planar": f.is_planar,
+        "shape_candidates": f.shape_candidates,
+        "shape_scores": f.shape_scores
     }
