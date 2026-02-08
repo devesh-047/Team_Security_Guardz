@@ -28,8 +28,9 @@ from scipy.signal import butter, filtfilt
 from dataclasses import dataclass, field
 from typing import List, Tuple, Optional, Dict, Any
 import math
+import sys
 
-from . import motion_features as geometry_features
+import motion_features as geometry_features
 
 
 
@@ -658,20 +659,6 @@ class MotionProcessor:
         if direction_changes:
             desc.direction_change_intensity = np.mean(direction_changes)
         
-        # DEBUG: Log direction change detection
-        import sys
-        angles_found = []
-        for i in range(1, min(n-1, 50)):
-            v1 = positions[i] - positions[i-1]
-            v2 = positions[i+1] - positions[i]
-            len1 = np.linalg.norm(v1)
-            len2 = np.linalg.norm(v2)
-            if len1 > 0.01 and len2 > 0.01:
-                angle = np.arccos(np.clip(np.dot(v1/len1, v2/len2), -1, 1))
-                angles_found.append(np.degrees(angle))
-        if angles_found:
-            print(f"[DIRECTION DEBUG] angles (deg): min={min(angles_found):.1f}, max={max(angles_found):.1f}, mean={np.mean(angles_found):.1f}, threshold={np.degrees(self.direction_change_threshold):.1f}°, found={len(direction_changes)}", file=sys.stderr)
-        
         # ==================== SPEED PROFILE ====================
         
         speeds = segment_lengths / dt
@@ -951,10 +938,7 @@ def extract_motion_features(payload: dict) -> MotionFeatures:
     f.is_stationary = descriptors.total_path_length < 0.1
     f.is_planar = descriptors.planarity_score > 0.8
 
-    # DEBUG: Log motion processor output
-    import sys
-    print(f"[MOTION DEBUG] path_length={descriptors.total_path_length:.3f}, mean_speed={descriptors.mean_speed:.3f}, smoothness={descriptors.smoothness_score:.3f}, direction_changes={descriptors.num_direction_changes}", file=sys.stderr)
-
+    
     # Add deterministic geometry-based shape candidates for Gemini context
     try:
         geo_features = geometry_features.extract_motion_features(payload)
@@ -1021,10 +1005,7 @@ def extract_motion_features(payload: dict) -> MotionFeatures:
                     if geo_features.geometry.num_segments >= 2:
                         scores.polygon *= 1.1  # Slight polygon boost if corners present
                 
-                print(f"[BIAS DEBUG] Applied biases (geometry was uncertain: {best_score:.3f})", file=sys.stderr)
-            else:
-                print(f"[BIAS DEBUG] Skipped biases (geometry confident: {best_shape}={best_score:.3f})", file=sys.stderr)
-            
+                
             # Get top candidates AFTER bias application (or without if skipped)
             candidates_list = scores.top_candidates(5)
             
@@ -1045,8 +1026,6 @@ def extract_motion_features(payload: dict) -> MotionFeatures:
                 for name, score in filtered_candidates[:3]
             ]
             
-            # DEBUG: Log final candidates
-            print(f"[SHAPE CANDIDATES DEBUG] {f.shape_candidates}", file=sys.stderr)
     except Exception as e:
         # Geometry extraction is best-effort; keep pipeline robust
         import traceback
