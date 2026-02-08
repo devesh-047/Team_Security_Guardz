@@ -380,6 +380,111 @@ Health check endpoint.
 - This is intentional! Gemini adds semantic variation
 - Motion features are interpreted, not matched
 
+## 🚀 Railway Deployment
+
+Deploy the backend to Railway for cloud hosting.
+
+### Prerequisites
+
+- [Railway Account](https://railway.app) (free tier available)
+- GitHub account (recommended for auto-deploy)
+- Your API keys ready (Gemini, optionally Stability AI)
+
+### Quick Deploy (GitHub Integration)
+
+1. **Push code to GitHub**
+   ```bash
+   git init
+   git add .
+   git commit -m "Initial commit"
+   git remote add origin https://github.com/YOUR_USERNAME/air-to-art-sculptor.git
+   git push -u origin main
+   ```
+
+2. **Deploy on Railway**
+   - Go to [railway.app](https://railway.app) → **New Project**
+   - Select **Deploy from GitHub repo**
+   - Choose your repository
+   - ⚠️ **Important:** Set **Root Directory** to `backend` in Settings
+
+3. **Set Environment Variables**
+   
+   Go to your Railway project → **Variables** tab → Add:
+   
+   | Variable | Value | Required |
+   |----------|-------|----------|
+   | `GEMINI_API_KEY` | Your Google Gemini API key | ✅ Yes |
+   | `STABILITY_API_KEY` | Your Stability AI key | ❌ Optional |
+
+4. **Deploy!**
+   - Railway auto-deploys when you push to GitHub
+   - Get your URL from the **Deployments** tab (e.g., `https://your-app.up.railway.app`)
+
+### Alternative: Railway CLI Deploy
+
+```bash
+# Install Railway CLI
+npm install -g @railway/cli
+
+# Login to Railway
+railway login
+
+# Navigate to backend folder
+cd backend
+
+# Initialize and deploy
+railway init
+railway up
+
+# Set environment variables
+railway variables set GEMINI_API_KEY="your-gemini-key"
+railway variables set STABILITY_API_KEY="your-stability-key"
+```
+
+### Post-Deployment
+
+1. **Test the deployment**
+   - Visit your Railway URL in browser
+   - Try the demo buttons to verify everything works
+
+2. **Update ESP8266 firmware**
+   
+   Edit `firmware/air_to_art_sculptor/src/main.cpp`:
+   ```cpp
+   const char* BACKEND_URL = "https://your-app.up.railway.app/upload_motion";
+   ```
+
+3. **Re-upload firmware** to ESP8266
+
+### Deployment Files
+
+The `backend/` folder includes these Railway-specific files:
+
+| File | Purpose |
+|------|---------|
+| `railway.toml` | Railway deployment configuration |
+| `Procfile` | Process definition for web server |
+| `runtime.txt` | Python version specification |
+| `.python-version` | Python version for Nixpacks |
+
+### Troubleshooting Deployment
+
+**Build Fails**
+- Ensure Root Directory is set to `backend`
+- Check that all dependencies are in `requirements.txt`
+
+**App Crashes on Start**
+- Verify `GEMINI_API_KEY` is set in Railway Variables
+- Check Railway logs for specific error messages
+
+**502 Bad Gateway**
+- App may still be starting (wait 30 seconds)
+- Check that gunicorn is in requirements.txt
+
+**ESP8266 Can't Connect**
+- Ensure Railway URL uses HTTPS
+- Update `BACKEND_URL` in firmware to full Railway URL
+
 ## License
 
 MIT License
@@ -390,6 +495,7 @@ MIT License
 - Stability AI for image generation
 - ESPHome/PlatformIO teams
 - Flask framework
+- Railway for easy cloud deployment
 
 ---
 
