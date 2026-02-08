@@ -19,6 +19,10 @@ from datetime import datetime
 from flask import Flask, request, jsonify, render_template
 from flask_cors import CORS
 from werkzeug.exceptions import ClientDisconnected, BadRequest
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 # Import simplified modules
 from .motion_processor import extract_motion_features, features_to_dict, MotionFeatures

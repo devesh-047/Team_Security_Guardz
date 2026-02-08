@@ -31,10 +31,7 @@ import math
 
 from . import motion_features as geometry_features
 
-# Import new trajectory and shape detection modules
-# from .trajectory import TrajectoryReconstructor, TrajectoryResult, trajectory_to_dict
-# from .shape_detector import ShapeDetector, ShapeDetectionResult, shape_result_to_dict
-# from .arbitration import Arbitrator, ArbitrationResult, OutputMode, arbitration_to_dict
+
 
 
 # ==================== GEOMETRY SHAPE PIPELINE ====================
