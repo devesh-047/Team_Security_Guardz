@@ -16,7 +16,7 @@ from typing import Optional
 import hashlib
 import colorsys
 
-from .gemini_interpreter import GeminiInterpretation
+from gemini_interpreter import GeminiInterpretation
 
 
 logger = logging.getLogger(__name__)

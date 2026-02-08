@@ -29,7 +29,7 @@ except ImportError:
     GEMINI_AVAILABLE = False
     genai = None
 
-from .motion_processor import MotionFeatures, features_to_dict as features_to_gemini_context
+from motion_processor import MotionFeatures, features_to_dict as features_to_gemini_context
 
 
 logger = logging.getLogger(__name__)

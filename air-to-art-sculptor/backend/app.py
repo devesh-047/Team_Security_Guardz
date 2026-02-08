@@ -25,9 +25,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Import simplified modules
-from .motion_processor import extract_motion_features, features_to_dict, MotionFeatures
-from .gemini_interpreter import GeminiInterpreter, interpretation_to_dict
-from .image_generator import ImageGenerator
+from motion_processor import extract_motion_features, features_to_dict, MotionFeatures
+from gemini_interpreter import GeminiInterpreter, interpretation_to_dict
+from image_generator import ImageGenerator
 
 
 # ==================== CONFIGURATION ====================
