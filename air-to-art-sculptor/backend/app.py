@@ -403,13 +403,14 @@ def generate_demo_samples(motion_type: str, num_samples: int = 100):
 # ==================== MAIN ====================
 
 if __name__ == '__main__':
+    port = int(os.environ.get('PORT', 8080))
     print("\n" + "="*60)
     print("  AIR-TO-ART SCULPTOR - Hackathon Edition")
     print("="*60)
     #print(f"  Gemini API: {'✓ Available' if gemini.is_available else '✗ Not configured'}")
     print(f"  Image API:  {'✓ Available' if image_gen.is_available else '✗ Using placeholders'}")
     print("="*60)
-    print("  Open http://localhost:5000 in your browser")
+    print(f"  Open http://localhost:{port} in your browser")
     print("="*60 + "\n")
     
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    app.run(host='0.0.0.0', port=port, debug=True)
