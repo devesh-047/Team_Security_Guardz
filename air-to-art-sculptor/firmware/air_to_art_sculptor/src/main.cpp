@@ -14,7 +14,7 @@
 
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
-#include <WiFiClient.h>
+#include <WiFiClientSecure.h>
 #include <Wire.h>
 #include <ArduinoJson.h>
 
@@ -465,7 +465,9 @@ bool sendToBackend() {
     return false;
   }
   
-  WiFiClient client;
+  WiFiClientSecure client;
+  client.setInsecure();  // Skip certificate verification for simplicity
+  
   HTTPClient http;
   
   if (!http.begin(client, BACKEND_URL)) {
