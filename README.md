@@ -16,7 +16,7 @@
 
 Watch the system in action - hand motion transformed into AI-generated artwork:
 
-https://github.com/devesh-047/Team_Security_Guardz/assets/126457088/demo-video.mp4
+https://github.com/devesh-047/Team_Security_Guardz/demo/demo-video.mp4
 
 ## System Architecture
 

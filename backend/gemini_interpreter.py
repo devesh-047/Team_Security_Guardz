@@ -170,7 +170,7 @@ class GeminiInterpreter:
         if GEMINI_AVAILABLE and self.api_key:
             try:
                 genai.configure(api_key=self.api_key)
-                self.model = genai.GenerativeModel('gemini-3-pro-preview')
+                self.model = genai.GenerativeModel('gemini-3-flash-preview')
                 self._initialized = True
                 logger.info("✓ Gemini API initialized successfully")
             except Exception as e:
