@@ -101,7 +101,7 @@ air-to-art-sculptor/
 
 ```bash
 # Navigate to backend directory
-cd backend
+cd Team_Security_Guardz
 
 # Create virtual environment
 python3 -m venv venv
