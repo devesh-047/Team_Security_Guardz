@@ -12,6 +12,12 @@
 - AI reasoning is always visible and explainable
 - Graceful handling of ambiguous motion
 
+## Demo
+
+Watch the system in action:
+
+https://github.com/vyomesh/Team_Security_Guardz/assets/demo.webm
+
 ## System Architecture
 
 ```
