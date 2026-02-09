@@ -56,7 +56,7 @@ https://github.com/user-attachments/assets/b08d782b-8bf7-4170-93c1-5206c31a7779
 ## Project Structure
 
 ```
-air-to-art-sculptor/
+Team_Security_Guardz/
 ├── firmware/
 │   └── air_to_art_sculptor/
 │       ├── platformio.ini              # PlatformIO configuration
