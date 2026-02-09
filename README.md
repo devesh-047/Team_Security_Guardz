@@ -16,7 +16,10 @@
 
 Watch the system in action:
 
-https://github.com/devesh-047/Team_Security_Guardz/raw/main/demo/demo.webm
+<video width="800" controls>
+  <source src="https://github.com/devesh-047/Team_Security_Guardz/raw/main/demo/demo.webm" type="video/webm">
+  Your browser does not support the video tag.
+</video>
 
 ## System Architecture
 
