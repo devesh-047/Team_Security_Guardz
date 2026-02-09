@@ -14,9 +14,11 @@
 
 ## Demo
 
-Watch the system in action - hand motion transformed into AI-generated artwork:
+https://github.com/user-attachments/assets/b08d782b-8bf7-4170-93c1-5206c31a7779
 
-https://github.com/devesh-047/Team_Security_Guardz/raw/main/demo/demo.mp4
+
+
+
 
 ## System Architecture
 
