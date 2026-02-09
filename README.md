@@ -16,7 +16,7 @@
 
 Watch the system in action:
 
-https://github.com/vyomesh/Team_Security_Guardz/assets/demo.webm
+https://github.com/devesh-047/Team_Security_Guardz/raw/main/demo/demo.webm
 
 ## System Architecture
 
