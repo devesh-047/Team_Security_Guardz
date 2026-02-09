@@ -137,8 +137,8 @@ STABILITY_API_KEY="your-stability-ai-key-here"
 ### 3. Run Backend
 
 ```bash
-# From backend directory with venv activated
-python app.py
+# From the same directory with venv activated
+python3 backend/app.py
 ```
 
 The server will start on `http://0.0.0.0:5000`
